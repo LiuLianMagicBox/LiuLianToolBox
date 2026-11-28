@@ -307,6 +307,24 @@ internal sealed partial class MainForm
         var enabled = Check(card, "IdleEnabled", idle.Enabled);
         var minutes = Number(card, "IdleMinutes", 1, 1440, idle.Minutes);
         var reply = Input(card, "ReplyText", idle.Reply, 1000); reply.Multiline = true; reply.Height = D(88);
+        var manual = Card("ManualIdle", Glyph.Moon);
+        var onInput = Check(manual, "EndManualIdleOnInput", settings.EndManualIdleOnInput);
+        onInput.CheckedChanged += (_, _) =>
+        {
+            settings.EndManualIdleOnInput = onInput.Checked;
+            try { Save(); }
+            catch (Exception ex) when (Recoverable(ex)) { Report(Error(ex)); }
+        };
+        manualIdleButton = ButtonFor(Actions(manual), "StartManualIdle", Glyph.Moon, () =>
+        {
+            if (idleSession is { } session && session.Phase != IdlePhase.Idle)
+            {
+                session.StartManual(settings.EndManualIdleOnInput, Environment.TickCount64);
+                UpdateIdleNotice();
+            }
+            return Task.CompletedTask;
+        });
+        UpdateManualIdleButton();
         SaveAction(() => Change("idle", new { enabled = enabled.Checked, minutes = (int)minutes.Value, reply = reply.Text }));
     }
 

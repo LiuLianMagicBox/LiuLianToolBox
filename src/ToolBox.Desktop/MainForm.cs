@@ -241,6 +241,7 @@ internal sealed partial class MainForm : Form
         {
             idleInput ??= new IdleInputMonitor(OnIdleInput);
             idleSession = new IdleSession(minutes, Environment.TickCount64);
+            UpdateManualIdleButton();
         }
         catch (System.ComponentModel.Win32Exception) { Report("IdleMonitorFailed"); }
     }
@@ -253,22 +254,36 @@ internal sealed partial class MainForm : Form
         if (previous != session.Phase) UpdateIdleNotice();
     }
 
+    private ToolButton? manualIdleButton;
+
+    private void UpdateManualIdleButton()
+    {
+        if (manualIdleButton is { IsDisposed: false } button)
+            button.Available = idleSession is { Phase: not IdlePhase.Idle };
+    }
+
     private void UpdateIdleNotice()
     {
+        UpdateManualIdleButton();
         switch (idleSession?.Phase)
         {
-            case IdlePhase.Notice when idleNotice is null:
+            case IdlePhase.Notice:
+            case IdlePhase.Idle:
+                if (idleNotice is not null)
+                {
+                    if (idleSession.Phase == IdlePhase.Idle) idleNotice.Confirm(text);
+                    break;
+                }
                 var notice = new IdleNotice(text, Font, appIcon);
+                if (idleSession.Phase == IdlePhase.Idle) notice.Confirm(text);
                 idleNotice = notice;
                 notice.FormClosed += (_, _) =>
                 {
                     idleNotice = null;
                     idleSession?.Dismiss(Environment.TickCount64);
+                    UpdateManualIdleButton();
                 };
                 notice.Show();
-                break;
-            case IdlePhase.Idle:
-                idleNotice?.Confirm(text);
                 break;
             case null:
             case IdlePhase.Active:

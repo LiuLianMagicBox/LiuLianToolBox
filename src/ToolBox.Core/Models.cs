@@ -94,6 +94,7 @@ public sealed class Settings
     public string Language { get; set; } = "ZH_TW";
     public string Name { get; set; } = Environment.MachineName;
     public bool Follow { get; set; }
+    public bool EndManualIdleOnInput { get; set; } = true;
     [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     internal string? AutoFollowPeerId { get; set; }
     public ShareSource? Source { get; set; }
