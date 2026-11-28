@@ -66,9 +66,10 @@ type tbReceipt struct {
 }
 
 type tbData struct {
-	Devices  map[string]*tbDevice
-	Users    map[string]*tbUser
-	Receipts map[string]*tbReceipt
+	Devices     map[string]*tbDevice
+	Users       map[string]*tbUser
+	Receipts    map[string]*tbReceipt
+	IdleNotices map[string]map[string]bool `json:",omitempty"`
 }
 
 func (d *tbData) user(id string) *tbUser {
@@ -168,7 +169,7 @@ func newTB(path string) (*tbBridge, error) {
 		statePath = filepath.Join(filepath.Dir(path), statePath)
 	}
 	s := &tbBridge{configPath: path, statePath: statePath, listen: c.Listen, now: time.Now,
-		data: tbData{map[string]*tbDevice{}, map[string]*tbUser{}, map[string]*tbReceipt{}},
+		data: tbData{Devices: map[string]*tbDevice{}, Users: map[string]*tbUser{}, Receipts: map[string]*tbReceipt{}},
 		live: map[string]tbLive{}, links: map[string]tbCode{}, invites: map[string]tbCode{}, jobs: map[string]*tbWaiting{},
 		mailCodes: map[string]*tbMailboxChallenge{}}
 	raw, err := os.ReadFile(statePath)
@@ -233,20 +234,7 @@ func (s *tbBridge) online(id string) bool {
 }
 
 func (s *tbBridge) isIdle(owner string, pref tbIdle) bool {
-	if !pref.Enabled || pref.Reply == "" {
-		return false
-	}
-	seen := false
-	for id, d := range s.data.Devices {
-		if d.Owner != owner || !s.online(id) {
-			continue
-		}
-		seen = true
-		if s.live[id].IdleSeconds < int64(pref.Minutes)*60 {
-			return false
-		}
-	}
-	return seen
+	return s.idleStatus(owner, pref, s.now()) == tbIdleActive
 }
 
 // Issue one short-lived invitation per subject. Only a hash stays in memory.
@@ -333,8 +321,16 @@ func (s *tbBridge) revoke(d *tbDevice) error {
 	err := s.change(func() {
 		s.clearPair(d)
 		delete(s.data.Devices, d.ID)
-		if u := s.data.user(d.Owner); u.DefaultDevice == d.ID {
+		u := s.data.user(d.Owner)
+		if u.DefaultDevice == d.ID {
 			u.DefaultDevice = ""
+		}
+		if len(s.data.IdleNotices[d.Owner]) != 0 {
+			_, reported := s.live[d.ID]
+			idle := s.idleStatus(d.Owner, u.Idle, s.now())
+			if idle == tbIdleInactive || (idle == tbIdleUnknown && reported) {
+				delete(s.data.IdleNotices, d.Owner)
+			}
 		}
 	})
 	if err == nil {

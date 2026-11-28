@@ -173,7 +173,9 @@ func (s *tbBridge) dispatch(r *http.Request, route string, in tbRequest) (any, e
 				return nil, err
 			}
 		}
-		s.live[d.ID] = tbLive{s.now(), in.IdleSeconds, in.Apps}
+		if err := s.syncIdleLive(d, tbLive{s.now(), in.IdleSeconds, in.Apps}, c.Users[d.Owner]); err != nil {
+			return nil, err
+		}
 		return s.snapshot(d, c.Users[d.Owner]), nil
 	case "unlink":
 		return nil, s.revoke(d)
@@ -253,12 +255,15 @@ func (s *tbBridge) dispatch(r *http.Request, route string, in tbRequest) (any, e
 		g := c.Users[d.Owner]
 		if route == "idle" {
 			if !g.Idle {
+				if err := s.endIdleEpisode(d.Owner); err != nil {
+					return nil, err
+				}
 				return nil, tbError("Denied")
 			}
 			if in.Minutes < 1 || in.Minutes > 1440 || len([]rune(in.Reply)) > 1000 || (in.Enabled && !tbText(in.Reply, 1000)) {
 				return nil, tbError("InvalidInput")
 			}
-			return nil, s.change(func() { s.data.user(d.Owner).Idle = tbIdle{in.Enabled, in.Minutes, in.Reply} })
+			return nil, s.setIdlePreference(d.Owner, tbIdle{in.Enabled, in.Minutes, in.Reply})
 		}
 		return nil, s.setMailbox(c, d.Owner, in)
 	default:
