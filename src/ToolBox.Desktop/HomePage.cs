@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 
 namespace LiuLian.ToolBox.Desktop;
@@ -24,7 +25,7 @@ internal sealed partial class MainForm
         joinButton = ButtonFor(guidance, "Join", Glyph.Arrow, () =>
         {
             if (hints.Join is { Valid: true } channel)
-                using (Process.Start(new ProcessStartInfo(channel.Link.AbsoluteUri) { UseShellExecute = true })) { }
+                OpenDiscordChannel(channel);
             return Task.CompletedTask;
         });
         moveButton = ButtonFor(guidance, "ConfirmMove", Glyph.Check, async () =>
@@ -65,6 +66,20 @@ internal sealed partial class MainForm
         resultTime = new Label { AutoSize = true, Font = smallFont, Tag = Tone.Muted, Margin = new Padding(D(12), 0, 0, 0) };
         row.Controls.Add(lastLabel, 0, 0); row.Controls.Add(resultTime, 1, 0); AddRow(last, row);
         UpdateHome();
+    }
+
+    private static void OpenDiscordChannel(Channel channel)
+    {
+        static void Open(Uri link) =>
+            Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+
+        // This opens the channel, not a voice connection. The user joins in Discord.
+        try { Open(channel.DesktopLink); }
+        catch (Win32Exception)
+        {
+            try { Open(channel.Link); }
+            catch (Win32Exception) { throw new BotError("OpenDiscordFailed"); }
+        }
     }
 
     private void UpdateHome()

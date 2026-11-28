@@ -33,8 +33,8 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 
 1. 在每部電腦的「本機設定」填寫容易辨認的名稱並儲存。在 Discord 選擇官方 **LiuLian** 機器人的 `/toolbox link`，將連結碼貼到該機的「Discord 機器人設定」，按「連結此電腦」。每部電腦各用一個連結碼。程式會自動連到 `https://www.liulian.dev/toolbox`。
 2. 在 A 的「遠端電腦設定」按「產生配對碼」，用「複製配對碼」把代碼交給 B。B 在相同頁面輸入後按「配對」。連結碼及配對碼均只可使用一次，五分鐘後失效。首頁會顯示另一部電腦。
-3. 如要由 A 啟動 B 的程式，先在 B 的「本機設定」選取允許開啟的 `.exe` 並儲存。然後在 A 的首頁選擇程式並按「啟動」。B 會核對發送端、目標裝置及本機清單。A 可查看成功、程式不存在、電腦離線或結果待確認等狀態。
-4. 如要 B 跟隨 A，在 B 啟用語音跟隨，兩個 Discord 帳戶需在 LiuLianBot 可見的伺服器內使用語音頻道。A 加入頻道後，B 可從首頁開啟目標頻道。若 B 身處同一伺服器的另一個語音頻道，亦可按下同意移動的按鈕，由 Bot 核對兩個頻道、雙方權限及人數上限後移動 B。其他情況可於 Discord 手動加入。已核對伺服器及頻道 ID 相同時，提示會消失。同一帳戶連結多部電腦時仍可使用鬧鐘及程式啟動，語音跟隨及分享提示則需要兩個帳戶。[Discord 官方成員移動介面](https://docs.discord.com/developers/resources/guild#modify-guild-member)
+3. 如要由 PC2 啟動 PC1 的程式，在 PC1 的「本機設定」新增允許開啟的 `.exe`。新增或移除程式會即時儲存，毋須再按頁首的「儲存」。兩機在線並同步後，PC2 可在**首頁 → 遠端啟動**選擇程式並按「啟動」；程式在 PC1 執行。PC1 會核對配對及本機清單，不接受 PC2 提供的執行檔路徑。
+4. 如要 PC2 跟隨 PC1，在 PC2 的「遠端電腦設定」啟用語音跟隨，並用**兩個不同的 Discord 帳戶**連結兩機。PC1 加入 LiuLianBot 可見的語音頻道後，在 PC2 按跟隨通知或前往首頁。若 PC2 已在同一伺服器的另一個語音頻道，可同意由 Bot 移動；Bot 會核對權限及人數上限。若 PC2 尚未連上語音，Bot 不能代為接通：請開啟目標頻道，在 Discord 按「加入語音」。ToolBox 優先開啟桌面版，沒有桌面版時改用網頁。兩個帳戶已在同一頻道時，提示會消失。[Discord 官方成員移動介面](https://docs.discord.com/developers/resources/guild#modify-guild-member)
 5. 如要在同頻道分享，在「遠端電腦設定」啟用分享提示並選擇負責分享的電腦，再在該機的「本機設定」選取螢幕或視窗。兩端上線且 Bot 確認兩個帳戶位於同一頻道後，所選電腦才會提示在 Discord 選取該來源並按 **Go Live**。曾選擇的視窗關閉後，用戶端會提示重新選取。[Discord 畫面分享操作](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share)
 
 設定和待響鬧鐘儲存在 `%LOCALAPPDATA%\LiuLianToolBox\settings.json`。裝置憑證以目前 Windows 使用者的 DPAPI 加密。電腦向 Bot 發出連線，兩部 PC 均毋須開放入站連接埠。要更換配對電腦，可在遠端設定解除配對。要撤銷遺失電腦的授權，可在 Discord 執行 `/toolbox unlink pc:<裝置 ID>`。
@@ -50,6 +50,20 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 | 閒置自動回覆 | 獲授權者可設定閒置分鐘數、開關和回覆內容。聯絡人使用 `/toolbox contact user:<使用者>`。所有在線用戶端均已閒置時，Bot 才會回覆設定內容。任何一部恢復活動後會在下次同步更新狀態。 |
 | 留言箱 | 獲授權者可在閒置回覆加入留言入口，選擇本人已驗證的電郵或 Discord 私訊。聯絡人使用 `/toolbox message` 留言，並可憑回條使用 `/toolbox receipt` 查詢狀態。兩種收件方式均先經 MailServer。 |
 | 外掛程式 | 現階段顯示 TODO/WIP。 |
+
+### 如何授予留言箱及自動回覆權限？
+
+只有 **LiuLianBot 主機管理員**可以授權。請用戶在 Discord「進階」設定開啟開發者模式，然後在自己的帳戶選單選「複製使用者 ID」。在 Bot 主機的 `discord-part/toolbox.json`（或 `LIULIAN_TOOLBOX_CONFIG` 指定的檔案）將該 ID 加入現有的 `users`，保留其他使用者及設定：
+
+```json
+{
+  "users": {
+    "123456789012345678": { "idle": true, "mailbox": true }
+  }
+}
+```
+
+把範例 ID 換成用戶連結 ToolBox 的 Discord 帳戶 ID。首次加入設定檔請重啟 Bot；修改已載入的檔案後，用戶端下次同步便會顯示兩個設定頁。授權不等於啟用：用戶仍需在兩頁分別開啟功能。如選電郵收件，管理員須先確認地址屬於用戶，再在該筆記錄加入 `email`。電郵及 Discord 私訊均需設好 [MailServer 中轉](integrations/liulianbot/README.md#mailserver)。
 
 ## 驗證
 

@@ -42,11 +42,20 @@ public class BrokerTests
         async Task<Snapshot> Sync(BotClient pc, string name, AppEntry[] apps) =>
             await pc.Post<Snapshot>("sync", new { name, apps, idleSeconds = 0, acks = Array.Empty<string>() });
 
-        AppEntry[] apps = [new("player", "Music player")];
+        await Sync(b, "Beta", []);
+        var peer = (await Sync(a, "Alpha", [])).Peer!;
+        Assert.Equal(bob.Id, peer.Id);
+        Assert.True(peer.Online);
+        Assert.Empty(peer.Apps);
+
+        var executable = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.SystemDirectory, "where.exe") : "/bin/true";
+        var local = new Settings { Apps = [new("player", "Music player", executable)] };
+        local.LinkDevice(bob.Id, "protected-test-token");
+        var apps = local.Apps.Select(app => new AppEntry(app.Id, app.Name)).ToArray();
         await Sync(b, "Beta", apps);
         var sa = await Sync(a, "Alpha", []);
-        Assert.Equal(bob.Id, sa.Peer!.Id);
-        Assert.Equal("Music player", Assert.Single(sa.Peer.Apps).Name);
+        Assert.Equal(apps[0], Assert.Single(sa.Peer!.Apps));
         Assert.NotEqual(sa.Voice, sa.Peer.Voice);
         Assert.NotNull(sa.Idle);
         Assert.Null(sa.Mailbox);
@@ -65,10 +74,6 @@ public class BrokerTests
         } while (sb.Launches.Length == 0);
         var job = Assert.Single(sb.Launches);
         Assert.Null(sb.Idle);
-        var executable = OperatingSystem.IsWindows()
-            ? Path.Combine(Environment.SystemDirectory, "where.exe") : "/bin/true";
-        var local = new Settings { Apps = [new("player", "Music player", executable)] };
-        local.LinkDevice(bob.Id, "protected-test-token");
         var launches = 0;
         var receiver = new DeviceActions(local, () => { }, path => { DeviceActions.OpenProgram(path); launches++; });
         var result = receiver.Receive(sb, job, DateTimeOffset.UtcNow);
@@ -76,6 +81,14 @@ public class BrokerTests
         Assert.Equal(1, launches);
         await b.Post<Reply>("result", new { job.Id, result });
         Assert.Equal("Launched", (await response).Code);
+
+        local.Apps.Clear();
+        apps = [];
+        await Sync(b, "Beta", apps);
+        Assert.Empty((await Sync(a, "Alpha", [])).Peer!.Apps);
+        var removed = await Assert.ThrowsAsync<BotError>(() => a.Post<Reply>("launch", new { target = bob.Id, app = "player" }));
+        Assert.Equal("AppMissing", removed.Code);
+
         await a.Post<Reply>("pair/share", new { id = bob.Id, target = bob.Id });
         Assert.Equal(bob.Id, (await Sync(b, "Beta", apps)).Presenter);
         using var discord = new HttpClient();

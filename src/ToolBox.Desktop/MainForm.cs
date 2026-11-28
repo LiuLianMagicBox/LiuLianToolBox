@@ -27,6 +27,7 @@ internal sealed partial class MainForm : Form
     private string[] alarmAcks = [];
     private bool polling;
     private bool exiting, backgroundHintShown;
+    private bool balloonShowsHome;
     private DateTime nextPoll;
 
     public MainForm(SettingsStore store, Settings settings, EventWaitHandle openWindow)
@@ -45,7 +46,11 @@ internal sealed partial class MainForm : Form
         trayMenu.Opening += (_, _) => { open.Text = text["TrayOpen"]; exit.Text = text["TrayExit"]; };
         tray.ContextMenuStrip = trayMenu;
         tray.DoubleClick += (_, _) => OpenWindow();
-        tray.BalloonTipClicked += (_, _) => OpenWindow();
+        tray.BalloonTipClicked += (_, _) =>
+        {
+            if (balloonShowsHome) Navigate("Home");
+            OpenWindow();
+        };
         tray.Visible = true;
         if (settings.ProtectedToken.Length > 0)
         {
@@ -188,8 +193,8 @@ internal sealed partial class MainForm : Form
             peer.Voice.SamePlace(next.Voice) && next.Presenter == next.Id;
         liveSource = canShare && source is not null ? WindowsEnvironment.Sources(text).Find(x => x.Id == source.Id) : null;
         hints = guide.Update(next, settings.Follow, source, liveSource is not null);
-        if (hints.NotifyJoin) Notify(text.Format("JoinHint", LocationText(hints.Join)));
-        if (hints.NotifyShare) Notify(ShareText());
+        if (hints.NotifyJoin) Notify(text.Format("JoinHint", LocationText(hints.Join)), showHome: true);
+        if (hints.NotifyShare) Notify(ShareText(), showHome: true);
         var newMenu = Catalog.Menu(next).ToArray();
         if (!newMenu.Contains(page)) { page = "Home"; Render(); return; }
         if (!Catalog.Menu(old).SequenceEqual(newMenu)) BuildNavigation();
@@ -207,7 +212,11 @@ internal sealed partial class MainForm : Form
     private string LocationText(Channel? channel) => channel is { Valid: true }
         ? text.Format("VoiceLocation", channel.GuildName ?? channel.GuildId, channel.ChannelName ?? channel.ChannelId) : text["NotInVoice"];
     private string ShareText() => hints.Share == "GoLive" ? text.Format("GoLive", liveSource?.Name ?? settings.Source?.Name) : text["Reselect"];
-    private void Notify(string message) => tray.ShowBalloonTip(5000, "LiuLianToolBox", message, ToolTipIcon.Info);
+    private void Notify(string message, bool showHome = false)
+    {
+        balloonShowsHome = showHome;
+        tray.ShowBalloonTip(5000, "LiuLianToolBox", message, ToolTipIcon.Info);
+    }
 
     private static bool Recoverable(Exception ex) => ex is BotError or HttpRequestException or IOException or
         UnauthorizedAccessException or OperationCanceledException or JsonException or CryptographicException or

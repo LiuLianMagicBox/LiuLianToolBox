@@ -14,7 +14,9 @@ public sealed record Channel(string GuildId, string ChannelId)
     public bool Valid => IsSnowflake(GuildId) && IsSnowflake(ChannelId);
     private static bool IsSnowflake(string value) => ulong.TryParse(value,
         System.Globalization.NumberStyles.None, null, out var id) && id > 0 && value == id.ToString();
-    public Uri Link => Valid ? new($"https://discord.com/channels/{GuildId}/{ChannelId}") :
+    public Uri Link => ChannelLink("https://discord.com");
+    public Uri DesktopLink => ChannelLink("discord://-");
+    private Uri ChannelLink(string origin) => Valid ? new($"{origin}/channels/{GuildId}/{ChannelId}") :
         throw new InvalidOperationException();
 }
 public sealed record ShareSource(string Id, string Name);

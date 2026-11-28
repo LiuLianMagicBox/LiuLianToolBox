@@ -93,6 +93,26 @@ public class DeviceTests : IDisposable
     }
 
     [Fact]
+    public void DisconnectedFollowerCanOpenTheExactVoiceChannel()
+    {
+        var guide = new VoiceGuide();
+        var target = new Channel("100", "201") { GuildName = "Studio", ChannelName = "Voice" };
+        var state = Session(target) with { Voice = null };
+        var prompt = guide.Update(state, true, null, false);
+        Assert.True(prompt.NotifyJoin);
+        Assert.Equal(target, prompt.Join);
+        Assert.Equal("discord://-/channels/100/201", prompt.Join!.DesktopLink.AbsoluteUri);
+        Assert.Equal("https://discord.com/channels/100/201", prompt.Join.Link.AbsoluteUri);
+        Assert.False(guide.Update(state, true, null, false).NotifyJoin);
+        Assert.Null(guide.Update(state with { Voice = target }, true, null, false).Join);
+
+        var invalid = target with { ChannelId = "201/../../../" };
+        Assert.Null(guide.Update(Session(invalid), true, null, false).Join);
+        Assert.Throws<InvalidOperationException>(() => invalid.DesktopLink);
+        Assert.Throws<InvalidOperationException>(() => invalid.Link);
+    }
+
+    [Fact]
     public void OnlyThePairedSenderCanLaunchALocallyListedProgramOnce()
     {
         var marker = Path.Combine(dir, "player.exe");

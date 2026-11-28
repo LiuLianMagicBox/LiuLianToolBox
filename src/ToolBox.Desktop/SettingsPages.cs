@@ -19,7 +19,6 @@ internal sealed partial class MainForm
 
         var allowed = Card("AllowedApps", Glyph.Apps);
         var empty = Note(allowed, text["NoLocalApps"]);
-        var editing = settings.Apps.ToList();
         var apps = new ListBox { AccessibleName = text["LocalApps"], Dock = DockStyle.Top, BorderStyle = BorderStyle.FixedSingle,
             DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false, ItemHeight = Math.Max(D(46), Font.Height + smallFont.Height + D(9)),
             DisplayMember = nameof(LocalApp.Name), Margin = Gap(6) };
@@ -43,34 +42,38 @@ internal sealed partial class MainForm
         ToolButton? remove = null;
         void ShowApps(string? id)
         {
-            apps.BeginUpdate(); apps.Items.Clear(); apps.Items.AddRange(editing.Cast<object>().ToArray());
-            var index = editing.FindIndex(a => a.Id == id);
-            apps.SelectedIndex = index >= 0 ? index : editing.Count == 0 ? -1 : 0;
-            apps.Height = editing.Count == 0 ? 0 : Math.Min(3, editing.Count) * apps.ItemHeight + D(3);
-            apps.Margin = editing.Count == 0 ? Padding.Empty : Gap(6);
-            apps.Visible = editing.Count > 0; empty.Visible = editing.Count == 0; apps.EndUpdate();
+            var saved = settings.Apps;
+            apps.BeginUpdate(); apps.Items.Clear(); apps.Items.AddRange(saved.Cast<object>().ToArray());
+            var index = saved.FindIndex(a => a.Id == id);
+            apps.SelectedIndex = index >= 0 ? index : saved.Count == 0 ? -1 : 0;
+            apps.Height = saved.Count == 0 ? 0 : Math.Min(3, saved.Count) * apps.ItemHeight + D(3);
+            apps.Margin = saved.Count == 0 ? Padding.Empty : Gap(6);
+            apps.Visible = saved.Count > 0; empty.Visible = saved.Count == 0; apps.EndUpdate();
             if (remove is not null) remove.Available = apps.SelectedIndex >= 0;
+        }
+        Task SaveApps(List<LocalApp> next, string? selected)
+        {
+            var previous = settings.Apps;
+            settings.Apps = next;
+            try { Save(); }
+            catch { settings.Apps = previous; throw; }
+            ShowApps(selected); Report("Saved");
+            return Poll();
         }
         ButtonFor(bar, "AddApp", Glyph.Plus, () =>
         {
             using var dialog = new OpenFileDialog { Filter = text["AppFilter"] + "|*.exe", CheckFileExists = true };
             if (dialog.ShowDialog(this) != DialogResult.OK) return Task.CompletedTask;
             if (!Path.GetExtension(dialog.FileName).Equals(".exe", StringComparison.OrdinalIgnoreCase)) throw new BotError("InvalidInput");
-            var added = editing.Find(a => string.Equals(a.Path, dialog.FileName, StringComparison.OrdinalIgnoreCase));
-            if (added is null)
-            {
-                if (editing.Count >= 128) throw new BotError("TooMany");
-                var label = Path.GetFileNameWithoutExtension(dialog.FileName);
-                added = new(Guid.NewGuid().ToString("N"), label[..Math.Min(100, label.Length)], dialog.FileName);
-                editing.Add(added);
-            }
-            ShowApps(added.Id); return Task.CompletedTask;
+            var existing = settings.Apps.Find(a => string.Equals(a.Path, dialog.FileName, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null) { ShowApps(existing.Id); return Task.CompletedTask; }
+            if (settings.Apps.Count >= 128) throw new BotError("TooMany");
+            var label = Path.GetFileNameWithoutExtension(dialog.FileName);
+            var added = new LocalApp(Guid.NewGuid().ToString("N"), label[..Math.Min(100, label.Length)], dialog.FileName);
+            return SaveApps([.. settings.Apps, added], added.Id);
         });
-        remove = ButtonFor(bar, "Remove", Glyph.Remove, () =>
-        {
-            if (apps.SelectedItem is LocalApp app) editing.Remove(app);
-            ShowApps(null); return Task.CompletedTask;
-        }, ButtonKind.Danger);
+        remove = ButtonFor(bar, "Remove", Glyph.Remove, () => apps.SelectedItem is LocalApp app
+            ? SaveApps(settings.Apps.FindAll(a => a.Id != app.Id), null) : Task.CompletedTask, ButtonKind.Danger);
         apps.SelectedIndexChanged += (_, _) => remove.Available = apps.SelectedIndex >= 0;
         ShowApps(null);
 
@@ -94,7 +97,6 @@ internal sealed partial class MainForm
             settings.Name = name.Text.Trim(); settings.Language = Selected(language); settings.Appearance = Selected(appearance);
             var selected = Selected(sources);
             settings.Source = available.Find(s => s.Id == selected) ?? (settings.Source?.Id == selected ? settings.Source : null);
-            settings.Apps = editing;
             Save(); text = new(settings.Language); colors.Select(settings.Appearance); Report("Saved"); Render(); await Poll();
         });
     }
