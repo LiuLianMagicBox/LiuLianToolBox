@@ -54,7 +54,7 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 | 鬧鐘 | 在「Discord 機器人設定」選擇自己的預設電腦。使用 `/toolbox alarm time:2030-06-01T09:00:00+08:00`，或加上 `pc:<名稱或裝置 ID>` 指定另一部自己的電腦。Bot 回覆目標及時間。各機會在本機儲存收到的鬧鐘，ToolBox 開啟期間即使其後斷線仍可響鬧。 |
 | 私人語音頻道 | 按「載入我的頻道」，選擇頻道後修改名稱及人數上限。上限為 0 表示不限。儲存時 Bot 會核對當前擁有人、成員及 Bot 的 Discord 權限。 |
 | 閒置自動回覆 | 啟用後，滑鼠沒有移動或鍵盤沒有輸入，任何一項達到設定分鐘數，用戶端就會彈出通知。60 秒內可按通知或關閉視窗取消；若閒置條件仍成立且沒有取消，才進入閒置。之後移動滑鼠、使用鍵盤或按通知均會結束閒置。聯絡人使用 `/toolbox contact user:<使用者>` 時，只有所有在線用戶端都已同步確認閒置，Bot 才會自動回覆。 |
-| 留言箱 | 獲授權者可在閒置回覆加入留言入口，選擇本人已驗證的電郵或 Discord 私訊。聯絡人使用 `/toolbox message` 留言，並可憑回條使用 `/toolbox receipt` 查詢狀態。兩種收件方式均先經 MailServer。 |
+| 留言箱 | 先在「留言箱設定」輸入自己在 [LiuLian 郵件服務](https://mail.ttvliulian.com/) 使用的 `@liulian.dev` 地址，要求驗證碼，從該信箱取碼後在選單輸入並儲存。電郵和 Discord 私訊兩種收件方式都要先驗證；ToolBox 不會索取信箱密碼。聯絡人可使用 `/toolbox message` 留言，並用 `/toolbox receipt` 查詢回條。 |
 | 外掛程式 | 現階段顯示 TODO/WIP。 |
 
 ### 如何授予留言箱及自動回覆權限？
@@ -69,7 +69,7 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 }
 ```
 
-把範例 ID 換成用戶連結 ToolBox 的 Discord 帳戶 ID。首次加入設定檔請重啟 Bot；修改已載入的檔案後，用戶端下次同步便會顯示兩個設定頁。授權不等於啟用：用戶仍需在兩頁分別開啟功能。如選電郵收件，管理員須先確認地址屬於用戶，再在該筆記錄加入 `email`。電郵及 Discord 私訊均需設好 [MailServer 中轉](integrations/liulianbot/README.md#mailserver)。
+把範例 ID 換成用戶連結 ToolBox 的 Discord 帳戶 ID。首次加入設定檔請重啟 Bot；修改已載入的檔案後，用戶端下次同步便會顯示相應設定頁。授權不等於啟用：管理員須設定 [MailServer 中轉](integrations/liulianbot/README.md#mailserver)，用戶則在選單驗證自己的信箱並啟用留言箱。升級後，舊設定的 `users.<ID>.email` 不會視為已驗證；即使原先選用 Discord 私訊，亦要先驗證信箱。
 
 ## 驗證
 

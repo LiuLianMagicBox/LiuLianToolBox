@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace LiuLian.ToolBox.Desktop;
@@ -6,6 +7,10 @@ internal sealed partial class MainForm
 {
     private ComboBox? defaultDevices, presenterChoice;
     private SwitchBox? shareSwitch;
+    private MailboxDraft? mailboxDraft;
+    private BotClient? mailboxRequest;
+    private Action? refreshMailbox;
+    private int mailboxRevision;
 
     private void CurrentPage()
     {
@@ -245,6 +250,7 @@ internal sealed partial class MainForm
     private void Forget()
     {
         client?.Dispose(); client = null; alarmAcks = []; settings.ForgetDevice();
+        ResetMailbox();
         Save(); connectionKey = "NotLinked";
         SetState(null); Report("Saved"); Render();
     }
@@ -261,11 +267,112 @@ internal sealed partial class MainForm
 
     private void MailPage()
     {
-        var mail = state!.Mailbox!;
-        var card = Card("Route", Glyph.Mail);
-        var enabled = Check(card, "MailEnabled", mail.Enabled);
-        var route = Combo(card, "Route", false);
-        Choices(route, [new("dm", text["DM"]), new("email", text["Email"])], mail.Route);
-        SaveAction(() => Change("mailbox", new { enabled = enabled.Checked, route = Selected(route) }));
+        var draft = mailboxDraft!;
+        var card = Card("MailInbox", Glyph.Mail);
+        Note(card, text["MailHelp"]);
+        ButtonFor(Actions(card), "MailPortal", Glyph.Arrow, () =>
+        {
+            Process.Start(new ProcessStartInfo("https://mail.ttvliulian.com/") { UseShellExecute = true })?.Dispose();
+            return Task.CompletedTask;
+        });
+        var verified = Note(card, "");
+        var email = Input(card, "MailAddress", draft.Value.Email, 254);
+        var verify = ButtonFor(Actions(card), "MailRequestCode", Glyph.Mail, () => RunMailboxRequest(async api =>
+        {
+            var reply = await api.VerifyMailbox(draft.Address, closing.Token);
+            if (client != api || closing.IsCancellationRequested) return;
+            if (reply.Code != "MailCodeSent") throw new BotError(reply.Code ?? "BotUnavailable");
+            draft.Code = "";
+            Report("MailCodeSent");
+        }));
+        var code = Input(card, "MailVerificationCode", draft.Code, 6);
+        var enabled = Check(card, "MailEnabled", draft.Value.Enabled);
+        var route = Combo(card, "Route");
+        Choices(route, [new("dm", text["DM"]), new("email", text["Email"])], draft.Value.Route);
+        var save = ButtonFor(header, "Save", Glyph.Check, () => RunMailboxRequest(async api =>
+        {
+            var value = draft.Value;
+            var address = draft.Address;
+            var request = address == value.Email ? value : value with { Email = address };
+            var reply = await api.SaveMailbox(request, draft.NeedsCode ? draft.Code.Trim() : "", closing.Token);
+            if (client != api || closing.IsCancellationRequested) return;
+            if (reply.Code != "Saved") throw new BotError(reply.Code ?? "BotUnavailable");
+
+            mailboxRevision++;
+            draft.Commit(request);
+            if (state?.Mailbox is not null) state = state with { Mailbox = request };
+            Report("Saved");
+            nextPoll = DateTime.UtcNow;
+        }), ButtonKind.Primary);
+
+        var updating = false;
+        void UpdateButtons()
+        {
+            var ready = mailboxRequest is null;
+            email.Enabled = enabled.Enabled = route.Enabled = ready;
+            code.Enabled = verify.Available = ready && draft.NeedsCode;
+            save.Available = ready && draft.CanSave;
+        }
+        void Refresh()
+        {
+            updating = true;
+            enabled.Checked = draft.Value.Enabled;
+            route.SelectedIndex = draft.Value.Route == "email" ? 1 : 0;
+            if (email.Text != draft.Value.Email) email.Text = draft.Value.Email;
+            if (code.Text != draft.Code) code.Text = draft.Code;
+            verified.Text = string.IsNullOrEmpty(draft.Confirmed.Email) ? text["NoEmail"] :
+                text.Format("MailVerifiedAddress", draft.Confirmed.Email);
+            updating = false;
+            UpdateButtons();
+        }
+        void Edit(object? sender, EventArgs e)
+        {
+            if (updating) return;
+            draft.Edit(new(enabled.Checked, Selected(route), email.Text));
+            if (code.Text != draft.Code) code.Text = draft.Code;
+            UpdateButtons();
+        }
+        enabled.CheckedChanged += Edit;
+        route.SelectedIndexChanged += Edit;
+        email.TextChanged += Edit;
+        code.TextChanged += (_, _) =>
+        {
+            if (updating) return;
+            draft.Code = code.Text;
+            UpdateButtons();
+        };
+        refreshMailbox = Refresh;
+        Refresh();
+    }
+
+    private void UpdateMailbox(MailSettings mail)
+    {
+        if (mailboxDraft?.Confirmed == mail) return;
+        if (mailboxDraft is { } draft) draft.Sync(mail);
+        else mailboxDraft = new(mail);
+        refreshMailbox?.Invoke();
+    }
+
+    private void ResetMailbox()
+    {
+        mailboxDraft = null;
+        mailboxRequest = null;
+    }
+
+    private async Task RunMailboxRequest(Func<BotClient, Task> request)
+    {
+        var api = client ?? throw new BotError("NotLinked");
+        mailboxRequest = api;
+        refreshMailbox?.Invoke();
+        try { await request(api); }
+        catch (Exception ex) when (client != api && Recoverable(ex)) { }
+        finally
+        {
+            if (mailboxRequest == api)
+            {
+                mailboxRequest = null;
+                refreshMailbox?.Invoke();
+            }
+        }
     }
 }

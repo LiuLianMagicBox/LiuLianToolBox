@@ -174,6 +174,7 @@ internal sealed partial class MainForm : Form
         var api = client;
         if (polling || api is null) return;
         polling = true;
+        var mailboxAtStart = mailboxRevision;
         try
         {
             using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
@@ -184,6 +185,9 @@ internal sealed partial class MainForm : Form
             if (client != api || closing.IsCancellationRequested) return;
             if (snapshot.Id != settings.DeviceId) throw new BotError("Unauthorized");
             connectionKey = "Online";
+            // A heartbeat already in flight when a mailbox save completed may carry the old settings.
+            if (mailboxAtStart != mailboxRevision && snapshot.Mailbox is not null && mailboxDraft is { } mail)
+                snapshot = snapshot with { Mailbox = mail.Confirmed };
             SetState(snapshot);
             alarmAcks = actions.AcceptAlarms(snapshot.Alarms);
             actions.ForgetAcknowledgedAlarms(alarmAcks);
@@ -199,8 +203,8 @@ internal sealed partial class MainForm : Form
             if (client == api && !closing.IsCancellationRequested)
             {
                 connectionKey = Error(ex);
+                if (connectionKey == "Unauthorized") { client = null; api.Dispose(); ResetMailbox(); }
                 SetState(null);
-                if (connectionKey == "Unauthorized") { client = null; api.Dispose(); }
             }
         }
         finally { nextPoll = DateTime.UtcNow.AddSeconds(1); polling = false; }
@@ -263,6 +267,7 @@ internal sealed partial class MainForm : Form
     {
         var old = state;
         state = next;
+        if (next?.Mailbox is { } mail) UpdateMailbox(mail);
         ConfigureIdle(next?.Idle);
         var source = settings.Source;
         var canShare = next?.Peer is { Online: true, SameAccount: false, Voice.Valid: true } peer &&

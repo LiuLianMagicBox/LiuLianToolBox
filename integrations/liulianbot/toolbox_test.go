@@ -21,7 +21,9 @@ import (
 func toolboxFixture(t *testing.T) *tbBridge {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.json")
-	config := tbConfig{Listen: "127.0.0.1:0", StateFile: "state.json", Users: map[string]tbGrant{"1": {Idle: true}, "2": {Idle: true, Mailbox: true, Email: "user@example.invalid"}}}
+	config := tbConfig{Listen: "127.0.0.1:0", StateFile: "state.json", Users: map[string]tbGrant{
+		"1": {Idle: true}, "2": {Idle: true, Mailbox: true}, "3": {Mailbox: true},
+	}}
 	config.SMTP.RelayInbox = "relay@example.invalid"
 	writeTBConfig(t, path, config)
 	s, err := newTB(path)
@@ -183,6 +185,16 @@ func TestToolboxAlarmTargetAndReceipt(t *testing.T) {
 func TestToolboxIdleAndMailRelay(t *testing.T) {
 	s := toolboxFixture(t)
 	d, token := tbDeviceFor(t, s, "2", "B")
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	// The old admin-supplied address is present but must not confer trust.
+	if err := os.WriteFile(s.configPath, []byte(`{
+		"listen":"127.0.0.1:0", "stateFile":"state.json",
+		"users":{"2":{"idle":true,"mailbox":true,"email":"old@liulian.dev"}},
+		"smtp":{"relayInbox":"relay@example.invalid"}
+	}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	call := func(route string, in tbRequest) {
 		t.Helper()
 		if _, err := tbCall(s, route, token, in); err != nil {
@@ -191,7 +203,6 @@ func TestToolboxIdleAndMailRelay(t *testing.T) {
 	}
 	call("sync", tbRequest{Name: "B", IdleSeconds: 601})
 	call("idle", tbRequest{Enabled: true, Minutes: 10, Reply: "Back later"})
-	call("mailbox", tbRequest{Enabled: true, Route: "dm"})
 	contact := func() string {
 		v, err := s.slash(t.Context(), dg.EnglishUS, "1", "contact", map[string]string{"user": "2"}, "999")
 		if err != nil {
@@ -199,15 +210,33 @@ func TestToolboxIdleAndMailRelay(t *testing.T) {
 		}
 		return v
 	}
-	if !strings.Contains(contact(), "Back later") || !strings.Contains(contact(), "</toolbox message:999>") {
-		t.Fatal(contact())
+	// A mailbox enabled before address verification existed is no longer valid,
+	// even if the owner is idle and both grants are present.
+	if err := s.change(func() { s.data.user(d.Owner).Mailbox = tbMailbox{Enabled: true, Route: "dm"} }); err != nil {
+		t.Fatal(err)
 	}
+	if v := contact(); !strings.Contains(v, "Back later") || strings.Contains(v, "</toolbox message:999>") {
+		t.Fatal(v)
+	}
+	if _, err := s.submitMail(t.Context(), dg.EnglishUS, "1", "2", "Hello"); err != tbError("Denied") {
+		t.Fatal(err)
+	}
+	var code string
 	var relay tbRequest
 	var to string
 	s.sendMail = func(_ context.Context, _ tbConfig, e tbEnvelope) error {
+		if e.Route == "verify" {
+			code, _, _ = strings.Cut(e.Body, "\n")
+			return nil
+		}
 		to = e.To
 		relay = tbRequest{ID: e.ID, Proof: e.Proof, Body: e.Body}
 		return nil
+	}
+	call("mailbox/verify", tbRequest{Email: "user@liulian.dev"})
+	call("mailbox", tbRequest{Enabled: true, Route: "dm", Email: "user@liulian.dev", Code: code})
+	if !strings.Contains(contact(), "Back later") || !strings.Contains(contact(), "</toolbox message:999>") {
+		t.Fatal(contact())
 	}
 	var delivered int
 	s.deliverDM = func(_ context.Context, owner, body, nonce string) error {
@@ -228,6 +257,7 @@ func TestToolboxIdleAndMailRelay(t *testing.T) {
 	if err := s.mailReceived(t.Context(), tampered); err != tbError("Denied") {
 		t.Fatal(err)
 	}
+	call("sync", tbRequest{Name: "B", IdleSeconds: 0}) // An accepted DM may arrive after the user returns.
 	for range 2 {
 		if err := s.mailReceived(t.Context(), relay); err != nil {
 			t.Fatal(err)
@@ -236,8 +266,9 @@ func TestToolboxIdleAndMailRelay(t *testing.T) {
 	if delivered != 1 || s.data.Receipts[relay.ID].Status != "DmDelivered" {
 		t.Fatal("duplicate DM or missing receipt")
 	}
-	call("mailbox", tbRequest{Enabled: true, Route: "email"})
-	if _, err := s.submitMail(t.Context(), dg.EnglishUS, "1", "2", "Email"); err != nil || to != "user@example.invalid" || relay.Proof == "" {
+	call("sync", tbRequest{Name: "B", IdleSeconds: 601})
+	call("mailbox", tbRequest{Enabled: true, Route: "email", Email: "user@liulian.dev"})
+	if _, err := s.submitMail(t.Context(), dg.EnglishUS, "1", "2", "Email"); err != nil || to != "user@liulian.dev" || relay.Proof == "" {
 		t.Fatal(err, to)
 	}
 	if s.data.Receipts[relay.ID].Status != "MailAccepted" {
@@ -264,12 +295,31 @@ func TestToolboxIdleAndMailRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("sync", tbRequest{Name: "B", IdleSeconds: 601})
+	call("mailbox", tbRequest{Enabled: true, Route: "dm", Email: "user@liulian.dev"})
+	if _, err := s.submitMail(t.Context(), dg.EnglishUS, "1", "2", "Queued before address replacement"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(tbMailboxSendCooldown)
+	call("mailbox/verify", tbRequest{Email: "next@liulian.dev"})
+	call("mailbox", tbRequest{Enabled: true, Route: "dm", Email: "next@liulian.dev", Code: code})
+	if err := s.mailReceived(t.Context(), relay); err != tbError("Denied") || delivered != 1 {
+		t.Fatal("DM forwarded after replacing the verified address", err)
+	}
+	call("sync", tbRequest{Name: "B", IdleSeconds: 601})
+	if _, err := s.submitMail(t.Context(), dg.EnglishUS, "1", "2", "Queued before revocation"); err != nil {
+		t.Fatal(err)
+	}
 	cfg, _ := tbSettings(s.configPath)
-	delete(cfg.Users, "2")
+	cfg.Users["2"] = tbGrant{Mailbox: true}
 	writeTBConfig(t, s.configPath, cfg)
+	if err := s.mailReceived(t.Context(), relay); err != tbError("Denied") || delivered != 1 {
+		t.Fatal("DM forwarded after idle grant was revoked", err)
+	}
 	if strings.Contains(contact(), "Back later") {
 		t.Fatal("revoked permission still active")
 	}
+	delete(cfg.Users, "2")
+	writeTBConfig(t, s.configPath, cfg)
 	for _, route := range []string{"idle", "mailbox"} {
 		if _, err := tbCall(s, route, token, tbRequest{}); err != tbError("Denied") {
 			t.Fatal(route, err)
@@ -286,6 +336,171 @@ func TestToolboxIdleAndMailRelay(t *testing.T) {
 	if view.Idle != nil || view.Mailbox != nil {
 		t.Fatal("revoked menus still visible")
 	}
+}
+
+func TestToolboxMailboxVerification(t *testing.T) {
+	s := toolboxFixture(t)
+	_, requester := tbDeviceFor(t, s, "2", "Owner")
+	_, denied := tbDeviceFor(t, s, "1", "No grant")
+	_, peer := tbDeviceFor(t, s, "3", "Peer")
+	const addr = "Owner+toolbox@liulian.dev"
+	api := func(token, route string, in tbRequest, status int, code string) {
+		t.Helper()
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/"+route, bytes.NewReader(raw))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		s.serve(rec, req)
+		var out map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != status || len(out) != 1 || out["code"] != code {
+			t.Fatalf("%s: HTTP %d %s; want %d %s", route, rec.Code, rec.Body.String(), status, code)
+		}
+	}
+	view := func(s *tbBridge, token, name string) tbSnapshot {
+		t.Helper()
+		out, err := tbCall(s, "sync", token, tbRequest{Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(tbSnapshot)
+	}
+	var inbox tbEnvelope
+	var sends int
+	s.sendMail = func(_ context.Context, _ tbConfig, e tbEnvelope) error {
+		if !s.mu.TryLock() {
+			t.Fatal("verification SMTP holds the bridge mutex")
+		}
+		s.mu.Unlock()
+		inbox, sends = e, sends+1
+		code, _, _ := strings.Cut(e.Body, "\n")
+		if _, err := tbCall(s, "mailbox", requester, tbRequest{Enabled: true, Route: "dm", Email: e.To, Code: code}); err != tbError("MailVerificationRequired") {
+			t.Fatal("code accepted before SMTP acceptance", err)
+		}
+		return nil
+	}
+	api("", "mailbox/verify", tbRequest{Email: addr}, 401, "Unauthorized")
+	api(denied, "mailbox/verify", tbRequest{Email: addr}, 403, "Denied")
+	for _, a := range []string{
+		"", "owner@example.invalid", "owner@sub.liulian.dev", "owner@liulian.dev.evil", "owner@liulian.dev.",
+		"owner@lıulian.dev", "Alias <owner@liulian.dev>", "owner@liulian.dev (Owner)",
+		"\"owner\"@liulian.dev", "own..er@liulian.dev", "owner@liulian.dev\r\n",
+	} {
+		api(requester, "mailbox/verify", tbRequest{Email: a}, 400, "MailAddressInvalid")
+	}
+	for _, route := range []string{"dm", "email"} {
+		api(requester, "mailbox", tbRequest{Enabled: true, Route: route, Email: addr}, 400, "MailVerificationRequired")
+	}
+	if sends != 0 {
+		t.Fatal("an unauthorized or malformed request sent mail")
+	}
+	api(requester, "mailbox/verify", tbRequest{Email: "  Owner+toolbox@LIULIAN.DEV  "}, 200, "MailCodeSent")
+	code, _, _ := strings.Cut(inbox.Body, "\n")
+	if sends != 1 || inbox.Route != "verify" || inbox.To != addr || inbox.ID != "" || inbox.Proof != "" ||
+		len(code) != 6 || strings.Trim(code, "0123456789") != "" || len(s.data.Receipts) != 0 {
+		t.Fatal("invalid verification envelope or a contact receipt was created")
+	}
+	if m := view(s, requester, "Owner").Mailbox; m == nil || m.Enabled || m.Email != "" {
+		t.Fatal("unconfirmed address appeared in snapshot")
+	}
+	reloaded, err := newTB(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded.voices = s.voices
+	if m := view(reloaded, requester, "Owner").Mailbox; m == nil || m.Enabled || m.Email != "" {
+		t.Fatal("unconfirmed address was persisted")
+	}
+	api(requester, "mailbox/verify", tbRequest{Email: "other@liulian.dev"}, 429, "MailVerificationWait")
+	api(peer, "mailbox", tbRequest{Enabled: true, Route: "dm", Email: addr, Code: code}, 400, "MailVerificationRequired")
+	api(requester, "mailbox", tbRequest{Enabled: true, Route: "dm", Email: "other@liulian.dev", Code: code}, 400, "MailVerificationRequired")
+	api(requester, "mailbox", tbRequest{Enabled: true, Route: "dm", Email: addr, Code: code}, 200, "Saved")
+	if m := view(s, requester, "Owner").Mailbox; m == nil || !m.Enabled || m.Route != "dm" || m.Email != addr {
+		t.Fatal("confirmed mailbox missing")
+	}
+
+	out, err := tbCall(s, "pair/invite", requester, tbRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tbCall(s, "pair/accept", peer, tbRequest{Code: out.(map[string]string)["code"]}); err != nil {
+		t.Fatal(err)
+	}
+	other := view(s, peer, "Peer")
+	raw, err := json.Marshal(other)
+	if err != nil || other.Peer == nil || other.Mailbox == nil || other.Mailbox.Email != "" || bytes.Contains(raw, []byte(addr)) {
+		t.Fatal("verified mailbox was exposed to another owner")
+	}
+	reloaded, err = newTB(s.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded.voices = s.voices
+	if m := view(reloaded, requester, "Owner").Mailbox; m == nil || !m.Enabled || m.Email != addr {
+		t.Fatal("verified address did not survive reload")
+	}
+	api(requester, "mailbox", tbRequest{Enabled: true, Route: "email", Email: addr}, 200, "Saved")
+	api(requester, "mailbox", tbRequest{Route: "email", Email: addr}, 200, "Saved")
+	if m := view(s, requester, "Owner").Mailbox; m == nil || m.Enabled || m.Route != "email" || m.Email != addr {
+		t.Fatal("disabling did not preserve the verified address")
+	}
+	api(requester, "mailbox", tbRequest{Route: "email"}, 200, "Saved")
+	if m := view(s, requester, "Owner").Mailbox; m == nil || m.Enabled || m.Email != "" {
+		t.Fatal("unlink did not clear the address")
+	}
+	api(requester, "mailbox", tbRequest{Enabled: true, Route: "email", Email: addr, Code: code}, 400, "MailVerificationRequired")
+	api(requester, "mailbox/verify", tbRequest{Email: addr}, 429, "MailVerificationWait")
+	if sends != 1 {
+		t.Fatal("cooldown bypassed")
+	}
+}
+
+func TestToolboxMailboxVerificationLimits(t *testing.T) {
+	s := toolboxFixture(t)
+	_, token := tbDeviceFor(t, s, "3", "Mailbox grant only")
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	const addr = "owner@liulian.dev"
+	var code string
+	var sendErr error
+	s.sendMail = func(_ context.Context, _ tbConfig, e tbEnvelope) error {
+		code, _, _ = strings.Cut(e.Body, "\n")
+		return sendErr
+	}
+	verify := func(want error) {
+		t.Helper()
+		if _, err := tbCall(s, "mailbox/verify", token, tbRequest{Email: addr}); err != want {
+			t.Fatal("verify:", err, "want", want)
+		}
+	}
+	save := func(code string, want error) {
+		t.Helper()
+		if _, err := tbCall(s, "mailbox", token, tbRequest{Enabled: true, Route: "dm", Email: addr, Code: code}); err != want {
+			t.Fatal("save:", err, "want", want)
+		}
+	}
+	verify(nil)
+	now = now.Add(tbMailboxCodeTTL)
+	save(code, tbError("MailVerificationRequired"))
+	verify(nil)
+	for range tbMailboxCodeAttempts {
+		save("not the code", tbError("MailVerificationRequired"))
+	}
+	save(code, tbError("MailVerificationRequired"))
+	verify(tbError("MailVerificationWait"))
+	now = now.Add(tbMailboxSendCooldown)
+	sendErr = tbError("Uncertain")
+	verify(tbError("MailUnavailable"))
+	save(code, tbError("MailVerificationRequired"))
+	verify(tbError("MailVerificationWait"))
+	now = now.Add(tbMailboxSendCooldown)
+	sendErr = nil
+	verify(nil)
+	save(code, nil)
 }
 
 func TestToolboxPrivateChannelTransferAndPermissions(t *testing.T) {

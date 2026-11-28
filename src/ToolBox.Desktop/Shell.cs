@@ -198,6 +198,7 @@ internal sealed partial class MainForm
         var previousAction = header.GetControlFromPosition(1, 0);
         previousAction?.Dispose();
         Clear(fields); defaultDevices = presenterChoice = null; shareSwitch = null;
+        refreshMailbox = null;
         updateView = null;
         heading.Text = text[page];
         switch (page)
@@ -232,9 +233,10 @@ internal sealed partial class MainForm
     }
     private Color ResultColor => lastKey switch
     {
-        "Saved" or "Copied" or "Launched" or "MoveRequested" => colors.Success,
+        "Saved" or "Copied" or "Launched" or "MoveRequested" or "MailCodeSent" => colors.Success,
         "Denied" or "Failed" or "LaunchFailed" or "InvalidInput" or "InvalidCode" or "BotUnavailable"
-            or "Unauthorized" or "SettingsError" or "AppMissing" or "Offline" or "Uncertain" or "InvalidUrl" or "CopyFailed" => colors.Warning,
+            or "Unauthorized" or "SettingsError" or "AppMissing" or "Offline" or "Uncertain" or "InvalidUrl" or "CopyFailed"
+            or "MailAddressInvalid" or "MailVerificationRequired" or "MailVerificationWait" or "MailUnavailable" => colors.Warning,
         _ => colors.Ink
     };
     private void UpdateFeedback()

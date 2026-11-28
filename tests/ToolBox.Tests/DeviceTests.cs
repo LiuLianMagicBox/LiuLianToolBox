@@ -55,10 +55,72 @@ public class DeviceTests : IDisposable
         Assert.Equal("首頁", new Catalog("unknown")["Home"]);
         Assert.Equal("首页", new Catalog("ZH_CN")["Home"]);
         Assert.Equal(new[] { "Home", "Current", "Remote", "Bot", "Plugins", "Info" }, Catalog.Menu(null));
-        var state = Session() with { Idle = new(false, 10, ""), Mailbox = new(false, "dm") };
+        var state = Session() with { Idle = new(false, 10, ""), Mailbox = new(false, "dm", "") };
         Assert.Equal(new[] { "Home", "Current", "Remote", "Bot", "Idle", "Mailbox", "Plugins", "Info" }, Catalog.Menu(state));
         Assert.DoesNotContain("Idle", Catalog.Menu(state with { Idle = null }));
         Assert.Contains("Mailbox", Catalog.Menu(state with { Idle = null }));
+    }
+
+    [Theory]
+    [InlineData("""{"enabled":false,"route":"dm"}""", "")]
+    [InlineData("""{"enabled":true,"route":"email","email":"Inbox@liulian.dev"}""", "Inbox@liulian.dev")]
+    public void MailboxSnapshotExposesOnlyTheVerifiedAddress(string mailbox, string address)
+    {
+        var snapshot = JsonSerializer.Deserialize<Snapshot>("{\"mailbox\":" + mailbox + "}", JsonSerializerOptions.Web);
+        Assert.Equal(address, snapshot!.Mailbox!.Email);
+    }
+
+    [Theory]
+    [InlineData("dm")]
+    [InlineData("email")]
+    public void BothMailboxRoutesRequireAConfirmedAddressOrCode(string route)
+    {
+        var draft = new MailboxDraft(new(false, route, ""));
+        draft.Edit(new(true, route, ""));
+        Assert.False(draft.CanSave);
+        draft.Edit(new(true, route, " Inbox@LIULIAN.DEV "));
+        Assert.True(draft.NeedsCode);
+        Assert.False(draft.CanSave);
+        Assert.Equal("Inbox@liulian.dev", draft.Address);
+        draft.Code = "012345";
+        Assert.True(draft.CanSave);
+
+        draft.Commit(new(true, route, draft.Address));
+        Assert.Empty(draft.Code);
+        Assert.False(draft.NeedsCode);
+        Assert.True(draft.CanSave);
+        draft.Edit(draft.Value with { Email = "Inbox@LIULIAN.DEV" });
+        Assert.False(draft.NeedsCode);
+        draft.Edit(draft.Value with { Email = "inbox@liulian.dev" });
+        Assert.True(draft.NeedsCode);
+        draft.Edit(new(false, route, ""));
+        Assert.False(draft.NeedsCode);
+        Assert.True(draft.CanSave);
+    }
+
+    [Fact]
+    public void MailboxSyncRefreshesUntouchedFieldsAndPreservesDraftUntilVerified()
+    {
+        var original = new MailSettings(false, "dm", "Original@liulian.dev");
+        var draft = new MailboxDraft(original);
+        draft.Edit(new(true, "dm", "New@liulian.dev"));
+        draft.Code = "012345";
+        draft.Sync(original with { Route = "email" });
+        Assert.Equal(new MailSettings(true, "email", "New@liulian.dev"), draft.Value);
+        Assert.Equal("Original@liulian.dev", draft.Confirmed.Email);
+        Assert.Equal("012345", draft.Code);
+
+        draft.Sync(new(false, "email", "New@liulian.dev"));
+        Assert.True(draft.Value.Enabled);
+        Assert.Equal("New@liulian.dev", draft.Confirmed.Email);
+        Assert.False(draft.NeedsCode);
+        Assert.Empty(draft.Code);
+
+        draft.Edit(draft.Value with { Email = "Next@liulian.dev" });
+        draft.Code = "654321";
+        draft.Edit(draft.Value with { Email = "Different@liulian.dev" });
+        Assert.Empty(draft.Code);
+        Assert.False(draft.CanSave);
     }
 
     [Fact]

@@ -4,8 +4,7 @@
   "users": {
     "111111111111111111": {
       "idle": true,
-      "mailbox": true,
-      "email": "owner@example.invalid"
+      "mailbox": true
     }
   },
   "smtp": {

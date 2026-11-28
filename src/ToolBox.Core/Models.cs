@@ -24,7 +24,59 @@ public sealed record Peer(string Id, string Name, bool Online, bool SameAccount,
 public sealed record Alarm(string Id, DateTimeOffset Due);
 public sealed record Launch(string Id, string From, string Target, string App);
 public sealed record IdleSettings(bool Enabled, int Minutes, string Reply);
-public sealed record MailSettings(bool Enabled, string Route);
+public sealed record MailSettings(bool Enabled, string Route, string Email = "");
+
+internal sealed class MailboxDraft(MailSettings confirmed)
+{
+    private const string Domain = "@liulian.dev";
+    internal MailSettings Confirmed { get; private set; } = confirmed;
+    internal MailSettings Value { get; private set; } = confirmed;
+    internal string Code { get; set; } = "";
+    internal bool NeedsCode => !string.IsNullOrWhiteSpace(Value.Email) && !SameAddress(Value.Email, Confirmed.Email);
+    internal bool CanSave => NeedsCode ? !string.IsNullOrWhiteSpace(Code) : !Value.Enabled || !string.IsNullOrWhiteSpace(Value.Email);
+    internal string Address
+    {
+        get
+        {
+            var address = Value.Email.Trim();
+            return address.EndsWith(Domain, StringComparison.OrdinalIgnoreCase) && !address.EndsWith(Domain, StringComparison.Ordinal)
+                ? string.Concat(address.AsSpan(0, address.Length - Domain.Length), Domain) : address;
+        }
+    }
+
+    internal void Edit(MailSettings value)
+    {
+        if (!SameAddress(Value.Email, value.Email)) Code = "";
+        Value = value;
+    }
+
+    internal void Sync(MailSettings settings)
+    {
+        if (settings == Confirmed) return;
+        Edit(new(
+            Value.Enabled == Confirmed.Enabled ? settings.Enabled : Value.Enabled,
+            Value.Route == Confirmed.Route ? settings.Route : Value.Route,
+            SameAddress(Value.Email, Confirmed.Email) ? settings.Email : Value.Email));
+        Confirmed = settings;
+        if (!NeedsCode) Code = "";
+    }
+
+    internal void Commit(MailSettings settings)
+    {
+        Confirmed = Value = settings;
+        Code = "";
+    }
+
+    private static bool SameAddress(string? first, string? second)
+    {
+        var a = first.AsSpan().Trim();
+        var b = second.AsSpan().Trim();
+        // The mail service normalizes the domain, not the local part.
+        return a.SequenceEqual(b) || (a.EndsWith(Domain, StringComparison.OrdinalIgnoreCase) &&
+            b.EndsWith(Domain, StringComparison.OrdinalIgnoreCase) && a[..^Domain.Length].SequenceEqual(b[..^Domain.Length]));
+    }
+}
+
 public sealed record PrivateChannel(string GuildId, string ChannelId, string Name, int Limit);
 public sealed record Snapshot(string Id, string Name, Channel? Voice, Peer? Peer, string Presenter,
     Device[] Devices, string DefaultDevice, IdleSettings? Idle, MailSettings? Mailbox,

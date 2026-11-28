@@ -45,6 +45,7 @@ type tbIdle struct {
 type tbMailbox struct {
 	Enabled bool
 	Route   string
+	Email   string
 }
 
 type tbUser struct {
@@ -60,7 +61,8 @@ type tbDevice struct {
 
 type tbReceipt struct {
 	Owner, Sender, Route, Status, ProofHash, BodyHash string
-	At                                                time.Time
+	MailboxHash                                     string `json:",omitempty"`
+	At                                              time.Time
 }
 
 type tbData struct {
@@ -78,7 +80,6 @@ func (d *tbData) user(id string) *tbUser {
 
 type tbGrant struct {
 	Idle, Mailbox bool
-	Email         string
 }
 
 type tbConfig struct {
@@ -120,6 +121,7 @@ type tbBridge struct {
 	configPath, statePath, listen string
 	live                          map[string]tbLive
 	links, invites                map[string]tbCode
+	mailCodes                     map[string]*tbMailboxChallenge
 	jobs                          map[string]*tbWaiting
 	now                           func() time.Time
 	voices                        func(...string) map[string]*tbVoice
@@ -167,7 +169,8 @@ func newTB(path string) (*tbBridge, error) {
 	}
 	s := &tbBridge{configPath: path, statePath: statePath, listen: c.Listen, now: time.Now,
 		data: tbData{map[string]*tbDevice{}, map[string]*tbUser{}, map[string]*tbReceipt{}},
-		live: map[string]tbLive{}, links: map[string]tbCode{}, invites: map[string]tbCode{}, jobs: map[string]*tbWaiting{}}
+		live: map[string]tbLive{}, links: map[string]tbCode{}, invites: map[string]tbCode{}, jobs: map[string]*tbWaiting{},
+		mailCodes: map[string]*tbMailboxChallenge{}}
 	raw, err := os.ReadFile(statePath)
 	if err == nil {
 		err = json.Unmarshal(raw, &s.data)
@@ -372,6 +375,9 @@ func (s *tbBridge) snapshot(d *tbDevice, grant tbGrant) tbSnapshot {
 	}
 	if grant.Mailbox {
 		v := u.Mailbox
+		if !v.verified() {
+			v.Enabled, v.Email = false, ""
+		}
 		out.Mailbox = &v
 	}
 	for _, v := range s.data.Devices {

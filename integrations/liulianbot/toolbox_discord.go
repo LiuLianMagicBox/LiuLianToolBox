@@ -315,7 +315,7 @@ func (s *tbBridge) slash(ctx context.Context, lang dg.Locale, owner, command str
 			return tbT(lang, "NoAutoReply"), nil
 		}
 		msg := p.Idle.Reply
-		if g.Mailbox && p.Mailbox.Enabled {
+		if _, err := p.mailboxDestination(c, target); err == nil {
 			msg += "\n" + tbT(lang, "MailEntry", "</toolbox message:"+commandID+">", "<@"+target+">")
 		}
 		return msg, nil

@@ -37,11 +37,17 @@ public sealed class BotClient : IDisposable
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
 
+    internal Task<Reply> VerifyMailbox(string email, CancellationToken ct) =>
+        Post<Reply>("mailbox/verify", new { email }, ct);
+
+    internal Task<Reply> SaveMailbox(MailSettings settings, string code, CancellationToken ct) =>
+        Post<Reply>("mailbox", new { settings.Enabled, settings.Route, settings.Email, code }, ct);
+
     public async Task<T> Post<T>(string route, object body, CancellationToken ct = default)
     {
         if (route is not ("link" or "unlink" or "sync" or "result" or "launch" or "default" or
             "pair/invite" or "pair/accept" or "pair/remove" or "pair/share" or "voice/join" or
-            "channels" or "channel" or "idle" or "mailbox"))
+            "channels" or "channel" or "idle" or "mailbox" or "mailbox/verify"))
             throw new ArgumentOutOfRangeException(nameof(route));
         using var response = await http.PostAsJsonAsync(route, body, ct);
         if ((int)response.StatusCode is >= 300 and < 400) throw new BotError("BotUnavailable");

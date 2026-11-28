@@ -13,13 +13,13 @@ import (
 )
 
 type tbRequest struct {
-	Code, Name, Target, App, ID, Result, Source   string
-	IdleSeconds                                   int64
-	Apps                                          []tbApp
-	Acks                                          []string
-	Enabled                                       bool
-	Minutes, Limit                                int
-	Reply, Route, GuildID, ChannelID, Proof, Body string
+	Code, Name, Target, App, ID, Result, Source         string
+	IdleSeconds                                        int64
+	Apps                                               []tbApp
+	Acks                                               []string
+	Enabled                                            bool
+	Minutes, Limit                                     int
+	Reply, Route, Email, GuildID, ChannelID, Proof, Body string
 }
 
 func (s *tbBridge) start(b *Bot) error {
@@ -79,6 +79,8 @@ func (s *tbBridge) serve(w http.ResponseWriter, r *http.Request) {
 			status = 403
 		case "Offline", "Uncertain", "AlreadyPaired", "TooMany":
 			status = 409
+		case "MailVerificationWait":
+			status = 429
 		}
 		tbWriteError(w, status, string(e))
 		return
@@ -112,6 +114,13 @@ func (s *tbBridge) dispatch(r *http.Request, route string, in tbRequest) (any, e
 		return nil, tbError("Unauthorized")
 	}
 	switch route {
+	case "mailbox/verify":
+		owner := d.Owner
+		s.mu.Unlock()
+		if err := s.verifyMailbox(r.Context(), owner, in.Email); err != nil {
+			return nil, err
+		}
+		return map[string]string{"code": "MailCodeSent"}, nil
 	case "launch":
 		job, err := s.queue(d, in.Target, in.App)
 		s.mu.Unlock()
@@ -251,16 +260,7 @@ func (s *tbBridge) dispatch(r *http.Request, route string, in tbRequest) (any, e
 			}
 			return nil, s.change(func() { s.data.user(d.Owner).Idle = tbIdle{in.Enabled, in.Minutes, in.Reply} })
 		}
-		if !g.Mailbox {
-			return nil, tbError("Denied")
-		}
-		if in.Route != "dm" && in.Route != "email" {
-			return nil, tbError("InvalidInput")
-		}
-		if in.Enabled && in.Route == "email" && g.Email == "" {
-			return nil, tbError("NoEmail")
-		}
-		return nil, s.change(func() { s.data.user(d.Owner).Mailbox = tbMailbox{in.Enabled, in.Route} })
+		return nil, s.setMailbox(c, d.Owner, in)
 	default:
 		return nil, tbError("InvalidInput")
 	}
