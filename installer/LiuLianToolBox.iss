@@ -64,6 +64,8 @@ Type: files; Name: "{userstartup}\LiuLianToolBox.lnk"; Tasks: not startup
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,LiuLianToolBox}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  SynchronizeAccess = $00100000;
 function OpenProcess(DesiredAccess: DWORD; InheritHandle: BOOL; ProcessId: DWORD): THandle;
   external 'OpenProcess@kernel32.dll setuponly';
 function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
@@ -72,8 +74,6 @@ function CloseHandle(Handle: THandle): BOOL;
   external 'CloseHandle@kernel32.dll setuponly';
 
 function InitializeSetup: Boolean;
-const
-  SynchronizeAccess = $00100000;
 var
   ProcessId: Integer;
   ProcessHandle: THandle;
