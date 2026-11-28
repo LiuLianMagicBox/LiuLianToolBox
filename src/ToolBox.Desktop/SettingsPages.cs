@@ -168,7 +168,7 @@ internal sealed partial class MainForm
                 key = state?.Peer is { SameAccount: false } ? "RpcLinkIdentityRequired" : "RpcPairRequired";
             status.Text = key is null ? "" : text[key];
             status.Visible = key is not null;
-            authorize.Visible = AutoFollowEnabled;
+            authorize.Visible = AutoFollowEnabled && !autoVoice.Authorized;
             authorize.Available = autoVoice.CanAuthorize;
             retry.Visible = autoVoice.CanRetry;
         }

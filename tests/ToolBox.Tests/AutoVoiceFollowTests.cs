@@ -174,6 +174,10 @@ public class AutoVoiceFollowTests
     [Theory]
     [InlineData("RpcAuthorizationRequired")]
     [InlineData("RpcAccountMismatch")]
+    [InlineData("RpcExchangeFailed")]
+    [InlineData("RpcInvalidGrant")]
+    [InlineData("RpcInvalidClient")]
+    [InlineData("RpcSessionRejected")]
     public async Task AuthorizationFailureWaitsForExplicitActionAndUsesCurrentTarget(string code)
     {
         var authorizeMayFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -199,6 +203,7 @@ public class AutoVoiceFollowTests
         await inFlight;
         Assert.Equal(1, authorizationCount);
         Assert.Equal(new[] { First, Third }, calls);
+        Assert.True(follow.Authorized);
     }
 
     [Fact]

@@ -151,7 +151,7 @@ public sealed class DiscordVoiceRpcTests
         var pipe = new ScriptedPipe(Ready(), Authorize("none"), Authenticate("test-token-1", staleNonce: true));
         using var rpc = Use(new TokenEndpoint(), pipe);
 
-        await Fails("RpcAuthorizationRequired", rpc.JoinAsync(Owner, Target, true, CancellationToken.None));
+        await Fails("RpcSessionRejected", rpc.JoinAsync(Owner, Target, true, CancellationToken.None));
 
         pipe.AssertComplete();
     }
@@ -230,7 +230,7 @@ public sealed class DiscordVoiceRpcTests
         var endpoint = new TokenEndpoint(HttpStatusCode.TemporaryRedirect);
         using var rpc = Use(endpoint, pipe);
 
-        await Fails("RpcAuthorizationRequired", rpc.JoinAsync(Owner, Target, true, CancellationToken.None));
+        await Fails("RpcExchangeFailed", rpc.JoinAsync(Owner, Target, true, CancellationToken.None));
 
         pipe.AssertComplete();
         Assert.Single(endpoint.Verifiers);

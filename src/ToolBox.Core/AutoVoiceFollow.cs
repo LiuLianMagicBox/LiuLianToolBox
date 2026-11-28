@@ -17,6 +17,7 @@ internal sealed class AutoVoiceFollow(Func<string, CancellationToken, Task> auth
     internal event Action<string>? Failed;
     internal bool Busy => operation is not null;
     internal bool Authorizing { get; private set; }
+    internal bool Authorized { get; private set; }
     internal bool ManualMovePending { get; set; }
     internal bool WaitingForVoice => confirmBy.HasValue;
     internal bool VoiceConfirmed => tried && together;
@@ -40,7 +41,7 @@ internal sealed class AutoVoiceFollow(Func<string, CancellationToken, Task> auth
         // If both sides simultaneously followed into each other's old channels, do not swap back.
         var swapped = !accountChanged && targetChanged && tried && target?.SamePlace(localVoice) == true &&
             local?.SamePlace(destination) == true;
-        if (accountChanged) authFailure = null;
+        if (accountChanged) { authFailure = null; Authorized = false; }
         if (accountChanged || targetChanged)
         {
             tried = visited = false;
@@ -106,13 +107,14 @@ internal sealed class AutoVoiceFollow(Func<string, CancellationToken, Task> auth
                 await authorize(owner, request.Token);
                 if (request.IsCancellationRequested) return;
                 authFailure = joinFailure = null;
+                Authorized = true;
                 tried = false;
                 confirmBy = null;
             }
             else
             {
                 await join(owner, destination, allowMove, request.Token);
-                if (!request.IsCancellationRequested) confirmBy = observedAt + 12_000;
+                if (!request.IsCancellationRequested) { Authorized = true; confirmBy = observedAt + 12_000; }
             }
         }
         catch (BotError ex)
@@ -134,7 +136,12 @@ internal sealed class AutoVoiceFollow(Func<string, CancellationToken, Task> auth
 
     private void Fail(string code, bool authorization)
     {
-        if (authorization || code is "RpcAuthorizationRequired" or "RpcAccountMismatch") authFailure = code;
+        if (authorization || code is "RpcAuthorizationRequired" or "RpcAccountMismatch" or
+            "RpcExchangeFailed" or "RpcInvalidClient" or "RpcInvalidGrant" or "RpcSessionRejected")
+        {
+            Authorized = false;
+            authFailure = code;
+        }
         else joinFailure = code;
         Failed?.Invoke(code);
     }

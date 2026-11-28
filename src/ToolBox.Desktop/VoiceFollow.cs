@@ -20,7 +20,8 @@ internal sealed partial class MainForm
         autoVoice.Busy ? "RpcJoining" :
         autoVoice.WaitingForVoice ? "RpcWaitingForVoice" :
         autoVoice.VoiceConfirmed && autoVoice.Failure is null ? "RpcVoiceConfirmed" :
-        autoVoice.Failure ?? (autoVoice.LeftTarget ? "RpcManualDeparture" : autoVoice.CrossedChannels ? "RpcChannelsCrossed" : null);
+        autoVoice.Failure ?? (autoVoice.LeftTarget ? "RpcManualDeparture" : autoVoice.CrossedChannels ? "RpcChannelsCrossed" :
+            autoVoice.Authorized ? "RpcAuthorized" : null);
 
     private void UpdateVoiceFollowState()
     {

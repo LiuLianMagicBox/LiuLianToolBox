@@ -125,8 +125,19 @@ internal sealed class DiscordVoiceRpc : IDisposable
         // Silent authorization reuses grants in Discord, never stored tokens or an automatic consent modal.
         var (verifier, challenge) = CreatePkce();
         var code = await session.AuthorizeAsync(challenge, interactive, ct).ConfigureAwait(false);
-        var fresh = await ExchangeCodeAsync(ownerId, server, code, verifier, ct).ConfigureAwait(false);
-        await session.AuthenticateAsync(fresh.Token, ct).ConfigureAwait(false);
+        Credential fresh;
+        try { fresh = await ExchangeCodeAsync(ownerId, server, code, verifier, ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or OperationCanceledException)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new BotError("RpcExchangeFailed");
+        }
+        try { await session.AuthenticateAsync(fresh.Token, ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is CommandError or IOException or InvalidDataException or JsonException)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new BotError("RpcSessionRejected");
+        }
         ct.ThrowIfCancellationRequested();
         lock (cacheLock)
             if (!disposed) cached = fresh;
@@ -155,12 +166,27 @@ internal sealed class DiscordVoiceRpc : IDisposable
             new("code_verifier", verifier)
         ]);
         using var response = await http.PostAsync(TokenEndpoint, form, ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) throw new BotError(AuthorizationRequired);
+        if (!response.IsSuccessStatusCode)
+        {
+            string? error = null;
+            if (response.Content.Headers.ContentType?.MediaType == "application/json")
+            {
+                using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                using var reason = await JsonDocument.ParseAsync(body, cancellationToken: ct).ConfigureAwait(false);
+                error = Text(reason.RootElement, "error");
+            }
+            throw new BotError(error switch
+            {
+                "invalid_client" => "RpcInvalidClient",
+                "invalid_grant" => "RpcInvalidGrant",
+                _ => "RpcExchangeFailed"
+            });
+        }
         using var payload = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var json = await JsonDocument.ParseAsync(payload, cancellationToken: ct).ConfigureAwait(false);
         var token = Text(json.RootElement, "access_token");
         var seconds = Number(json.RootElement, "expires_in");
-        if (string.IsNullOrWhiteSpace(token) || seconds <= 0) throw new BotError(AuthorizationRequired);
+        if (string.IsNullOrWhiteSpace(token) || seconds <= 0) throw new BotError("RpcExchangeFailed");
         return new Credential(owner, server, token, DateTimeOffset.UtcNow.AddSeconds(seconds));
     }
 
