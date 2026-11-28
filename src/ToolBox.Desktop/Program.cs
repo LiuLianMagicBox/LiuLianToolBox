@@ -44,21 +44,12 @@ internal static class WindowsEnvironment
     public static string Unprotect(string value) => Encoding.UTF8.GetString(ProtectedData.Unprotect(
         Convert.FromBase64String(value), null, DataProtectionScope.CurrentUser));
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LastInput { public uint Size, Time; }
-    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInput value);
     private delegate bool WindowCallback(nint handle, nint data);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, nint data);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint handle);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(nint handle, StringBuilder value, int length);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint handle, out int id);
-
-    public static long IdleSeconds()
-    {
-        var input = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
-        return GetLastInputInfo(ref input) ? unchecked((uint)Environment.TickCount - input.Time) / 1000 : 0;
-    }
 
     public static List<ShareSource> Sources(Catalog text)
     {

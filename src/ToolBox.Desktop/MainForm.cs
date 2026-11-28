@@ -29,6 +29,10 @@ internal sealed partial class MainForm : Form
     private bool exiting, backgroundHintShown;
     private string? balloonPage;
     private DateTime nextPoll;
+    private IdleSession? idleSession;
+    private IdleInputMonitor? idleInput;
+    private IdleNotice? idleNotice;
+    private int idleMinutes;
 
     public MainForm(SettingsStore store, Settings settings, EventWaitHandle openWindow)
     {
@@ -130,6 +134,7 @@ internal sealed partial class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         timer.Stop(); timer.Dispose(); closing.Cancel(); client?.Dispose();
+        ConfigureIdle(null);
         releases.Dispose();
         tray.Visible = false; tray.Dispose(); trayMenu.Dispose(); closing.Dispose();
         base.OnFormClosed(e);
@@ -148,6 +153,12 @@ internal sealed partial class MainForm : Form
         if (closing.IsCancellationRequested) return;
         try
         {
+            if (idleSession is { } session)
+            {
+                var previous = session.Phase;
+                session.Tick(Environment.TickCount64);
+                if (session.Phase != previous) UpdateIdleNotice();
+            }
             foreach (var alarm in actions.TakeDue(DateTimeOffset.UtcNow))
             {
                 Report("AlarmRing", settings.Name, alarm.Due.ToLocalTime().ToString("g"));
@@ -169,7 +180,7 @@ internal sealed partial class MainForm : Form
             heartbeat.CancelAfter(TimeSpan.FromSeconds(7));
             var snapshot = await api.Post<Snapshot>("sync", new { settings.Name,
                 apps = settings.Apps.Select(a => new AppEntry(a.Id, a.Name)).ToArray(),
-                idleSeconds = WindowsEnvironment.IdleSeconds(), acks = alarmAcks }, heartbeat.Token);
+                idleSeconds = idleSession?.ConfirmedSeconds(Environment.TickCount64) ?? 0, acks = alarmAcks }, heartbeat.Token);
             if (client != api || closing.IsCancellationRequested) return;
             if (snapshot.Id != settings.DeviceId) throw new BotError("Unauthorized");
             connectionKey = "Online";
@@ -195,10 +206,64 @@ internal sealed partial class MainForm : Form
         finally { nextPoll = DateTime.UtcNow.AddSeconds(1); polling = false; }
     }
 
+    private void ConfigureIdle(IdleSettings? config)
+    {
+        var minutes = config is { Enabled: true } ? config.Minutes : 0;
+        if (idleMinutes == minutes) return;
+        idleMinutes = minutes;
+        idleSession = null;
+        UpdateIdleNotice();
+        if (minutes <= 0)
+        {
+            idleInput?.Dispose();
+            idleInput = null;
+            return;
+        }
+        try
+        {
+            idleInput ??= new IdleInputMonitor(OnIdleInput);
+            idleSession = new IdleSession(minutes, Environment.TickCount64);
+        }
+        catch (System.ComponentModel.Win32Exception) { Report("IdleMonitorFailed"); }
+    }
+
+    private void OnIdleInput(bool mouseMoved)
+    {
+        if (idleSession is not { } session) return;
+        var previous = session.Phase;
+        session.Input(mouseMoved, Environment.TickCount64);
+        if (previous != session.Phase) UpdateIdleNotice();
+    }
+
+    private void UpdateIdleNotice()
+    {
+        switch (idleSession?.Phase)
+        {
+            case IdlePhase.Notice when idleNotice is null:
+                var notice = new IdleNotice(text, Font, appIcon);
+                idleNotice = notice;
+                notice.FormClosed += (_, _) =>
+                {
+                    idleNotice = null;
+                    idleSession?.Dismiss(Environment.TickCount64);
+                };
+                notice.Show();
+                break;
+            case IdlePhase.Idle:
+                idleNotice?.Confirm(text);
+                break;
+            case null:
+            case IdlePhase.Active:
+                idleNotice?.Close();
+                break;
+        }
+    }
+
     private void SetState(Snapshot? next)
     {
         var old = state;
         state = next;
+        ConfigureIdle(next?.Idle);
         var source = settings.Source;
         var canShare = next?.Peer is { Online: true, SameAccount: false, Voice.Valid: true } peer &&
             peer.Voice.SamePlace(next.Voice) && next.Presenter == next.Id;
