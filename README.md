@@ -33,7 +33,7 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 
 輸出為 `artifacts/installer/LiuLianToolBox-Setup-x64.exe`。開發時可在 Windows 使用 `dotnet run --project src/ToolBox.Desktop`，或加上 `-- --background` 測試背景啟動。官方 LiuLianBot 已內建桌面 API。在 Discord 的 `/help` 選擇 `command: toolbox` 可查看六個子指令。[Bot 建置及主機設定](integrations/liulianbot/README.md)
 
-發佈新版本時，先更新 `Directory.Build.props` 的 `Version`，再推送對應的 `vX.Y.Z` 標籤。Windows 工作流程會核對版本、建置及測試安裝程式，再將 `LiuLianToolBox-Setup-x64.exe` 發佈到該標籤的 GitHub Release。普通分支建置不會觸發用戶端更新。
+發佈新版本時，更新 `Directory.Build.props` 的 `Version`（`X.Y.Z`）並推送至 `main`，毋須手動建立標籤。Windows 工作流程只在建置、測試、安裝驗證和成品版本核對全部通過後，才會為該提交建立 `vX.Y.Z` 標籤及 GitHub Release，並附上已驗證的安裝程式。相同版本不會覆寫；PR 和其他分支只提供建置產物。
 
 ## 配對與雙 PC 動作
 

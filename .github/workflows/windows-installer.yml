@@ -44,14 +44,15 @@ jobs:
           name: LiuLianToolBox-Windows-x64
           path: artifacts/installer/LiuLianToolBox-Setup-x64.exe
           if-no-files-found: error
-      - name: Verify the packaged versions for a stable tag
+      - name: Verify the packaged release version
         id: verify-release
-        if: github.repository == 'LiuLianMagicBox/LiuLianToolBox' && github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+        if: github.repository == 'LiuLianMagicBox/LiuLianToolBox' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
         shell: pwsh
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          if ($tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') { return }
-          $expected = $tag.Substring(1) + '.0'
+          $versionNumber = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.Version
+          if ($versionNumber -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') { throw "Invalid release version: $versionNumber" }
+          $tag = "v$versionNumber"
+          $expected = "$versionNumber.0"
           foreach ($path in @('artifacts/win-x64/LiuLianToolBox.exe', 'artifacts/installer/LiuLianToolBox-Setup-x64.exe')) {
             $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path -LiteralPath $path).Path)
             $version = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
@@ -64,6 +65,7 @@ jobs:
     if: needs.installer.outputs.release-tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    concurrency: release-${{ needs.installer.outputs.release-tag }}
     permissions:
       contents: write
     steps:
@@ -75,5 +77,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.installer.outputs.release-tag }}
         run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets |
+            jq -e '(.isDraft or .isPrerelease | not) and any(.assets[]; .name == "LiuLianToolBox-Setup-x64.exe" and .state == "uploaded")' >/dev/null; then
+            echo "$RELEASE_TAG is already published; leaving it unchanged."
+            exit 0
+          fi
+          # Never attach this build to an unrelated pre-existing tag.
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG")
+          jq -e --arg ref "refs/tags/$RELEASE_TAG" --arg sha "$GITHUB_SHA" \
+            'all(.[]; .ref != $ref or .object.sha == $sha)' <<<"$refs" >/dev/null
           gh release create "$RELEASE_TAG" LiuLianToolBox-Setup-x64.exe \
-            --repo LiuLianMagicBox/LiuLianToolBox --verify-tag --generate-notes --title "$RELEASE_TAG"
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes --title "$RELEASE_TAG"
