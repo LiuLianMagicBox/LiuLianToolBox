@@ -6,10 +6,14 @@ LiuLianToolBox 是兩部 Windows 電腦使用的 Discord 桌面工具。兩端�
 
 ## Windows 安裝及背景執行
 
-1. 從官方儲存庫成功的 **Windows installer** 建置下載 `LiuLianToolBox-Windows-x64`，解壓後在兩部電腦各自執行 `LiuLianToolBox-Setup-x64.exe`。安裝程式會將 ToolBox 加到目前使用者的開始功能表，毋須管理員權限。[官方 Windows 安裝程式建置](https://github.com/LiuLianMagicBox/LiuLianToolBox/actions/workflows/windows-installer.yml)
-2. 如想每次登入 Windows 都自動執行，在安裝時勾選「登入 Windows 時在背景啟動 LiuLianToolBox」。預設為關閉。日後可重新執行安裝程式更改選項。
+1. 從[官方穩定版](https://github.com/LiuLianMagicBox/LiuLianToolBox/releases/latest)下載 `LiuLianToolBox-Setup-x64.exe`，在兩部電腦各自安裝，毋須管理員權限。未發佈穩定版的建置仍可從 [Windows installer 工作流程](https://github.com/LiuLianMagicBox/LiuLianToolBox/actions/workflows/windows-installer.yml)下載 ZIP。
+2. 安裝時有兩個獨立選項：**開始功能表**捷徑供手動開啟（預設開啟）；**啟動資料夾（Startup）**捷徑會在登入 Windows 時於背景啟動（預設關閉）。日後可重新執行安裝程式更改選項。
 3. 按視窗的 **×** 後，ToolBox 會收起至時鐘旁的通知區。在電腦開啟及帳戶登入期間，同步、鬧鐘及已授權的遠端動作會繼續執行。按兩下通知區圖示，或再從開始功能表開啟 ToolBox，即可返回同一個視窗。
-4. 要停止背景執行，在通知區圖示按右鍵選「結束 ToolBox」。更新或移除前亦請先結束程式。可從 Windows「設定」的「已安裝的應用程式」移除 ToolBox。重新安裝會沿用本機設定及裝置連結，如需撤銷授權，可先在程式內解除連結。
+4. 要停止背景執行，在通知區圖示按右鍵選「結束 ToolBox」。手動更換版本或移除前亦請先結束程式。可從 Windows「設定」的「已安裝的應用程式」移除 ToolBox。重新安裝會沿用本機設定及裝置連結。
+
+### 自動更新
+
+由 0.4.0 起，ToolBox 啟動時及其後每六小時會檢查官方 GitHub Releases，即使收起至通知區亦會檢查。發現較新的穩定版時，可在「軟體資訊」確認更新。ToolBox 會核對安裝檔的 SHA-256 才啟動安裝程式，不會因發現新版而自行中斷鬧鐘或同步。舊版沒有更新檢查，首次升級需手動執行安裝程式。
 
 ## 桌面介面
 
@@ -28,6 +32,8 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 ```
 
 輸出為 `artifacts/installer/LiuLianToolBox-Setup-x64.exe`。開發時可在 Windows 使用 `dotnet run --project src/ToolBox.Desktop`，或加上 `-- --background` 測試背景啟動。官方 LiuLianBot 已內建桌面 API。在 Discord 的 `/help` 選擇 `command: toolbox` 可查看六個子指令。[Bot 建置及主機設定](integrations/liulianbot/README.md)
+
+發佈新版本時，先更新 `Directory.Build.props` 的 `Version`，再推送對應的 `vX.Y.Z` 標籤。Windows 工作流程會核對版本、建置及測試安裝程式，再將 `LiuLianToolBox-Setup-x64.exe` 發佈到該標籤的 GitHub Release。普通分支建置不會觸發用戶端更新。
 
 ## 配對與雙 PC 動作
 

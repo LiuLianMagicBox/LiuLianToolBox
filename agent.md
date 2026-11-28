@@ -21,7 +21,7 @@ LiuLianToolBox 的目標是讓兩部已配對的 PC 同步 Discord 語音頻道�
 | IDLE/Auto-Reply Config | 閒置與自動回覆設定 | 空闲与自动回复设置 | 只限獲授權使用者。設定閒置條件、自動回覆開關及回覆內容。 |
 | Message Box Config | 留言箱設定 | 留言箱设置 | 只限獲授權使用者。啟用留言箱，選擇自己的電郵或 Discord 私訊作為收件方式。 |
 | Plugins | 外掛程式 | 插件 | 顯示 TODO/WIP。構想是讓外掛提供類似 Stream Deck 的可設定動作，載入及觸發方式待驗證。 |
-| Software Info | 軟體資訊 | 软件信息 | 顯示 ToolBox 版本。 |
+| Software Info | 軟體資訊 | 软件信息 | 顯示 ToolBox 版本、檢查官方穩定版更新，並由使用者確認安裝。 |
 
 ## 雙 PC 動作
 
@@ -34,6 +34,8 @@ LiuLianToolBox 的目標是讓兩部已配對的 PC 同步 Discord 語音頻道�
 LiuLianBot 是獨立的 Go 專案。它已有 slash command 註冊、權限判斷及私人語音頻道擁有權紀錄。擴充時可從該專案的 `discord-part/tools/interaction_args.json` 及 `discord-part/internal/bot/voice.go` 入手。Bot 憑證由 LiuLianBot 保管。
 
 桌面用戶端只使用官方 LiuLianBot 服務，固定經 `https://www.liulian.dev/toolbox/v1/` 連線。使用者只需輸入官方 Bot 發出的連結碼。升級時只可沿用同一官方服務簽發的裝置憑證。
+
+程式更新與 Bot 連線分開：只使用 LiuLianMagicBox/LiuLianToolBox 的官方 GitHub Releases，不向 GitHub 傳送裝置憑證。安裝前須核對安裝檔的 SHA-256，並取得使用者同意。
 
 - **鬧鐘。** 使用者透過 LiuLianBot 的 slash command 設定時間，可指定自己的 ToolBox 用戶端。省略目標時，採用該使用者在 `Discord Bot Config` 選定的預設用戶端。回覆須列明目標 PC 和響鬧時間。例如預設為 A 而指令指定 B，鬧鐘就只應在 B 響起。未設預設值時請使用者選擇，目標離線時回報狀態。
 - **私人語音頻道。** 在 `Discord Bot Config` 顯示使用者擁有的頻道，並可修改頻道名稱和人數上限。儲存時由 LiuLianBot 再核對擁有權及 Discord 權限，避免擁有權轉移後舊擁有人仍可修改。

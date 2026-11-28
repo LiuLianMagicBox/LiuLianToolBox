@@ -198,6 +198,7 @@ internal sealed partial class MainForm
         var previousAction = header.GetControlFromPosition(1, 0);
         previousAction?.Dispose();
         Clear(fields); defaultDevices = presenterChoice = null; shareSwitch = null;
+        updateView = null;
         heading.Text = text[page];
         switch (page)
         {
@@ -208,7 +209,7 @@ internal sealed partial class MainForm
             case "Idle": IdlePage(); break;
             case "Mailbox": MailPage(); break;
             case "Plugins": MessageCard(Glyph.Plug, text["PluginWip"]); break;
-            case "Info": MessageCard(Glyph.Info, text.Format("Version", Application.ProductVersion.Split('+')[0])); break;
+            case "Info": SoftwareInfoPage(); break;
         }
         UpdateSidebar(); UpdateFeedback(); ApplyColors(shell);
         colors.TitleBar(Handle);

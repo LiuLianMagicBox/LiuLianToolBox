@@ -9,8 +9,12 @@ jobs:
   installer:
     runs-on: windows-2025
     timeout-minutes: 15
+    outputs:
+      release-tag: ${{ steps.verify-release.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -40,3 +44,36 @@ jobs:
           name: LiuLianToolBox-Windows-x64
           path: artifacts/installer/LiuLianToolBox-Setup-x64.exe
           if-no-files-found: error
+      - name: Verify the packaged versions for a stable tag
+        id: verify-release
+        if: github.repository == 'LiuLianMagicBox/LiuLianToolBox' && github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') { return }
+          $expected = $tag.Substring(1) + '.0'
+          foreach ($path in @('artifacts/win-x64/LiuLianToolBox.exe', 'artifacts/installer/LiuLianToolBox-Setup-x64.exe')) {
+            $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path -LiteralPath $path).Path)
+            $version = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
+            if ($version -cne $expected) { throw "$path version $version does not match tag $tag." }
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+  release:
+    needs: installer
+    if: needs.installer.outputs.release-tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LiuLianToolBox-Windows-x64
+      - name: Publish the verified installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.installer.outputs.release-tag }}
+        run: |
+          gh release create "$RELEASE_TAG" LiuLianToolBox-Setup-x64.exe \
+            --repo LiuLianMagicBox/LiuLianToolBox --verify-tag --generate-notes --title "$RELEASE_TAG"

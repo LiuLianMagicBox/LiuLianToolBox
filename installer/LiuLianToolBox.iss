@@ -16,6 +16,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 DefaultDirName={userpf}\LiuLianToolBox
 DisableDirPage=yes
 DisableProgramGroupPage=yes
+UsePreviousTasks=yes
 AppMutex=Local\LiuLianToolBox.Desktop
 SetupIconFile=..\src\ToolBox.Desktop\Assets\ToolBox.ico
 UninstallDisplayIcon={app}\{#AppExe}
@@ -37,22 +38,58 @@ zhCN.UninstallAppRunningError=%1 正在运行。请右键点击通知区域的�
 en.UninstallAppRunningError=%1 is running. Right-click its notification area icon, select Exit ToolBox, then click OK to continue uninstalling.
 
 [CustomMessages]
-zhTW.StartAtSignIn=登入 Windows 時在背景啟動 LiuLianToolBox
-zhCN.StartAtSignIn=登录 Windows 时在后台启动 LiuLianToolBox
-en.StartAtSignIn=Start LiuLianToolBox in the background when I sign in to Windows
+zhTW.StartAtSignIn=加入 Windows 啟動資料夾（登入時在背景啟動 LiuLianToolBox）
+zhCN.StartAtSignIn=添加到 Windows 启动文件夹（登录时在后台启动 LiuLianToolBox）
+en.StartAtSignIn=Add to StartUp Menu (run LiuLianToolBox in the background at sign-in)
+zhTW.StartMenuShortcut=建立開始功能表捷徑
+zhCN.StartMenuShortcut=创建开始菜单快捷方式
+en.StartMenuShortcut=Create a Start menu shortcut
 
 [Tasks]
+Name: "startmenu"; Description: "{cm:StartMenuShortcut}"
 Name: "startup"; Description: "{cm:StartAtSignIn}"; Flags: unchecked
 
 [Files]
 Source: "{#Payload}"; DestDir: "{app}"
 
 [Icons]
-Name: "{userprograms}\LiuLianToolBox"; Filename: "{app}\{#AppExe}"
+Name: "{userprograms}\LiuLianToolBox"; Filename: "{app}\{#AppExe}"; Tasks: startmenu
 Name: "{userstartup}\LiuLianToolBox"; Filename: "{app}\{#AppExe}"; Parameters: "--background"; Tasks: startup
 
 [InstallDelete]
+Type: files; Name: "{userprograms}\LiuLianToolBox.lnk"; Tasks: not startmenu
 Type: files; Name: "{userstartup}\LiuLianToolBox.lnk"; Tasks: not startup
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,LiuLianToolBox}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function OpenProcess(DesiredAccess: DWORD; InheritHandle: BOOL; ProcessId: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll setuponly';
+function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll setuponly';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll setuponly';
+
+function InitializeSetup: Boolean;
+const
+  SynchronizeAccess = $00100000;
+var
+  ProcessId: Integer;
+  ProcessHandle: THandle;
+begin
+  Result := True;
+  ProcessId := StrToIntDef(ExpandConstant('{param:TOOLBOXUPDATEPID|0}'), 0);
+  if ProcessId <= 0 then
+    Exit;
+  ProcessHandle := OpenProcess(SynchronizeAccess, False, ProcessId);
+  if ProcessHandle = 0 then
+    Exit;
+  try
+    { Setup still performs its normal AppMutex check after this bounded wait. }
+    Log('Waiting for ToolBox process ' + IntToStr(ProcessId) + ' to exit.');
+    WaitForSingleObject(ProcessHandle, 30000);
+  finally
+    CloseHandle(ProcessHandle);
+  end;
+end;

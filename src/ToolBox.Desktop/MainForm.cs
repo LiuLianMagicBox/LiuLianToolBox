@@ -27,7 +27,7 @@ internal sealed partial class MainForm : Form
     private string[] alarmAcks = [];
     private bool polling;
     private bool exiting, backgroundHintShown;
-    private bool balloonShowsHome;
+    private string? balloonPage;
     private DateTime nextPoll;
 
     public MainForm(SettingsStore store, Settings settings, EventWaitHandle openWindow)
@@ -42,13 +42,19 @@ internal sealed partial class MainForm : Form
         Icon = appIcon;
         tray.Icon = Icon;
         var open = trayMenu.Items.Add(text["TrayOpen"], null, (_, _) => OpenWindow());
+        var info = trayMenu.Items.Add(text["Info"], null, (_, _) => OpenUpdatePage());
         var exit = trayMenu.Items.Add(text["TrayExit"], null, (_, _) => { exiting = true; Close(); });
-        trayMenu.Opening += (_, _) => { open.Text = text["TrayOpen"]; exit.Text = text["TrayExit"]; };
+        trayMenu.Opening += (_, _) =>
+        {
+            open.Text = text["TrayOpen"];
+            info.Text = availableUpdate is { } update ? text.Format("UpdateTrayAvailable", update.Tag) : text["Info"];
+            exit.Text = text["TrayExit"];
+        };
         tray.ContextMenuStrip = trayMenu;
         tray.DoubleClick += (_, _) => OpenWindow();
         tray.BalloonTipClicked += (_, _) =>
         {
-            if (balloonShowsHome) Navigate("Home");
+            if (balloonPage is { } target) Navigate(target);
             OpenWindow();
         };
         tray.Visible = true;
@@ -65,6 +71,10 @@ internal sealed partial class MainForm : Form
         {
             if (openWindow.WaitOne(0)) OpenWindow();
             await Tick();
+        };
+        timer.Tick += async (_, _) =>
+        {
+            if (!updateBusy && Environment.TickCount64 >= nextUpdateCheck) await CheckForUpdate(automatic: true);
         };
     }
 
@@ -120,6 +130,7 @@ internal sealed partial class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         timer.Stop(); timer.Dispose(); closing.Cancel(); client?.Dispose();
+        releases.Dispose();
         tray.Visible = false; tray.Dispose(); trayMenu.Dispose(); closing.Dispose();
         base.OnFormClosed(e);
     }
@@ -193,8 +204,8 @@ internal sealed partial class MainForm : Form
             peer.Voice.SamePlace(next.Voice) && next.Presenter == next.Id;
         liveSource = canShare && source is not null ? WindowsEnvironment.Sources(text).Find(x => x.Id == source.Id) : null;
         hints = guide.Update(next, settings.Follow, source, liveSource is not null);
-        if (hints.NotifyJoin) Notify(text.Format("JoinHint", LocationText(hints.Join)), showHome: true);
-        if (hints.NotifyShare) Notify(ShareText(), showHome: true);
+        if (hints.NotifyJoin) Notify(text.Format("JoinHint", LocationText(hints.Join)), targetPage: "Home");
+        if (hints.NotifyShare) Notify(ShareText(), targetPage: "Home");
         var newMenu = Catalog.Menu(next).ToArray();
         if (!newMenu.Contains(page)) { page = "Home"; Render(); return; }
         if (!Catalog.Menu(old).SequenceEqual(newMenu)) BuildNavigation();
@@ -212,9 +223,9 @@ internal sealed partial class MainForm : Form
     private string LocationText(Channel? channel) => channel is { Valid: true }
         ? text.Format("VoiceLocation", channel.GuildName ?? channel.GuildId, channel.ChannelName ?? channel.ChannelId) : text["NotInVoice"];
     private string ShareText() => hints.Share == "GoLive" ? text.Format("GoLive", liveSource?.Name ?? settings.Source?.Name) : text["Reselect"];
-    private void Notify(string message, bool showHome = false)
+    private void Notify(string message, string? targetPage = null)
     {
-        balloonShowsHome = showHome;
+        balloonPage = targetPage;
         tray.ShowBalloonTip(5000, "LiuLianToolBox", message, ToolTipIcon.Info);
     }
 
