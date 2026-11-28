@@ -14,6 +14,25 @@ public class DeviceTests : IDisposable
     public void Dispose() => Directory.Delete(dir, true);
 
     [Fact]
+    public void AutoFollowConsentPersistsButDoesNotSurviveADeviceRelinkOrForget()
+    {
+        var store = new SettingsStore(Path.Combine(dir, "settings.json"));
+        var settings = store.Load();
+        settings.LinkDevice("pc", "protected-token");
+        settings.Follow = true;
+        settings.AutoFollowPeerId = "paired";
+        store.Save(settings);
+        var reloaded = store.Load();
+        Assert.Equal("paired", reloaded.AutoFollowPeerId);
+        reloaded.LinkDevice("other-pc", "other-token");
+        Assert.Null(reloaded.AutoFollowPeerId);
+        reloaded.AutoFollowPeerId = "new-pair";
+        reloaded.ForgetDevice();
+        Assert.Null(reloaded.AutoFollowPeerId);
+        Assert.True(reloaded.Follow);
+    }
+
+    [Fact]
     public void ExistingSettingsFollowWindowsUntilAnAppearanceIsSaved()
     {
         var path = Path.Combine(dir, "settings.json");
@@ -282,6 +301,7 @@ public class DeviceTests : IDisposable
             Assert.Equal("EN", settings.Language);
             Assert.Equal("Dark", settings.Appearance);
             Assert.True(settings.Follow);
+            Assert.Null(settings.AutoFollowPeerId);
             Assert.Equal("screen:1", settings.Source!.Id);
             Assert.Equal("music", Assert.Single(settings.Apps).Id);
             Assert.Equal(keep ? "old-token" : "", settings.ProtectedToken);

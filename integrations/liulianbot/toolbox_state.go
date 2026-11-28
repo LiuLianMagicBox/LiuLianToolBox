@@ -354,7 +354,7 @@ type tbPeer struct {
 }
 
 type tbSnapshot struct {
-	ID, Name                 string
+	ID, Name, OwnerID        string
 	Voice                    *tbVoice
 	Peer                     *tbPeer
 	Presenter, DefaultDevice string
@@ -367,7 +367,7 @@ type tbSnapshot struct {
 
 func (s *tbBridge) snapshot(d *tbDevice, grant tbGrant) tbSnapshot {
 	u := s.data.user(d.Owner)
-	out := tbSnapshot{ID: d.ID, Name: d.Name, Presenter: d.Presenter, DefaultDevice: u.DefaultDevice,
+	out := tbSnapshot{ID: d.ID, Name: d.Name, OwnerID: d.Owner, Presenter: d.Presenter, DefaultDevice: u.DefaultDevice,
 		Devices: []tbSummary{}, Alarms: append([]tbAlarm{}, d.Alarms...), Launches: []tbLaunch{}}
 	if grant.Idle {
 		v := u.Idle

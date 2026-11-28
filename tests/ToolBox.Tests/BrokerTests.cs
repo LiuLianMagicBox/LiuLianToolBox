@@ -42,7 +42,7 @@ public class BrokerTests
         async Task<Snapshot> Sync(BotClient pc, string name, AppEntry[] apps) =>
             await pc.Post<Snapshot>("sync", new { name, apps, idleSeconds = 0, acks = Array.Empty<string>() });
 
-        await Sync(b, "Beta", []);
+        Assert.Equal("2", (await Sync(b, "Beta", [])).OwnerId);
         var peer = (await Sync(a, "Alpha", [])).Peer!;
         Assert.Equal(bob.Id, peer.Id);
         Assert.True(peer.Online);
@@ -55,6 +55,7 @@ public class BrokerTests
         var apps = local.Apps.Select(app => new AppEntry(app.Id, app.Name)).ToArray();
         await Sync(b, "Beta", apps);
         var sa = await Sync(a, "Alpha", []);
+        Assert.Equal("1", sa.OwnerId);
         Assert.Equal(apps[0], Assert.Single(sa.Peer!.Apps));
         Assert.NotEqual(sa.Voice, sa.Peer.Voice);
         Assert.NotNull(sa.Idle);

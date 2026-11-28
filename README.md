@@ -40,8 +40,10 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 1. 在每部電腦的「本機設定」填寫容易辨認的名稱並儲存。在 Discord 選擇官方 **LiuLian** 機器人的 `/toolbox link`，將連結碼貼到該機的「Discord 機器人設定」，按「連結此電腦」。每部電腦各用一個連結碼。程式會自動連到 `https://www.liulian.dev/toolbox`。
 2. 在 A 的「遠端電腦設定」按「產生配對碼」，用「複製配對碼」把代碼交給 B。B 在相同頁面輸入後按「配對」。連結碼及配對碼均只可使用一次，五分鐘後失效。首頁會顯示另一部電腦。
 3. 如要由 PC2 啟動 PC1 的程式，在 PC1 的「本機設定」新增允許開啟的 `.exe`。新增或移除程式會即時儲存，毋須再按頁首的「儲存」。兩機在線並同步後，PC2 可在**首頁 → 遠端啟動**選擇程式並按「啟動」；程式在 PC1 執行。PC1 會核對配對及本機清單，不接受 PC2 提供的執行檔路徑。
-4. 如要 PC2 跟隨 PC1，在 PC2 的「遠端電腦設定」啟用語音跟隨，並用**兩個不同的 Discord 帳戶**連結兩機。PC1 加入 LiuLianBot 可見的語音頻道後，在 PC2 按跟隨通知或前往首頁。若 PC2 已在同一伺服器的另一個語音頻道，可同意由 Bot 移動；Bot 會核對權限及人數上限。若 PC2 尚未連上語音，Bot 不能代為接通：請開啟目標頻道，在 Discord 按「加入語音」。ToolBox 優先開啟桌面版，沒有桌面版時改用網頁。兩個帳戶已在同一頻道時，提示會消失。[Discord 官方成員移動介面](https://docs.discord.com/developers/resources/guild#modify-guild-member)
+4. 如要 PC2 跟隨 PC1，先用**兩個不同的 Discord 帳戶**連結兩機。開啟 PC2 的 Discord 桌面版，登入與 PC2 連結的帳戶；到 ToolBox「遠端電腦設定」開啟語音跟隨，授權自動加入及移動，再在 Discord 確認授權。PC1 加入 LiuLianBot 可見的語音頻道後，PC2 會透過本機 Discord 加入；如已在另一個頻道，會按已給予的同意移入。只想收提示則不要授權自動加入，仍可從首頁手動開啟頻道。
 5. 如要在同頻道分享，在「遠端電腦設定」啟用分享提示並選擇負責分享的電腦，再在該機的「本機設定」選取螢幕或視窗。兩端上線且 Bot 確認兩個帳戶位於同一頻道後，所選電腦才會提示在 Discord 選取該來源並按 **Go Live**。曾選擇的視窗關閉後，用戶端會提示重新選取。[Discord 畫面分享操作](https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share)
+
+**自動加入的前提：** 先更新並重啟 LiuLianBot，讓 PC2 可核對本機 Discord 帳戶。應用程式 `600238004342226954` 需要 Discord 核准 RPC，或跟隨端帳戶在該應用的測試名單內；Bot 的已驗證標記並不等於 RPC 權限。PC2 亦必須有權加入目標頻道。ToolBox 使用 PKCE，不需要用戶輸入 client secret 或 Discord token；它不會將開啟頻道連結當作已接通。[Discord RPC：授權與語音選擇](https://docs.discord.com/developers/topics/rpc#selectvoicechannel) · [OAuth2 與 PKCE](https://docs.discord.com/developers/topics/oauth2)
 
 設定和待響鬧鐘儲存在 `%LOCALAPPDATA%\LiuLianToolBox\settings.json`。裝置憑證以目前 Windows 使用者的 DPAPI 加密。電腦向 Bot 發出連線，兩部 PC 均毋須開放入站連接埠。要更換配對電腦，可在遠端設定解除配對。要撤銷遺失電腦的授權，可在 Discord 執行 `/toolbox unlink pc:<裝置 ID>`。
 

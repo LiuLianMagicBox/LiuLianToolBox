@@ -10,9 +10,11 @@ internal sealed partial class MainForm
     private TableLayoutPanel launchRow = null!;
     private FlowLayoutPanel setupActions = null!;
     private Label launchHelp = null!, hintLabel = null!;
+    private Label autoVoiceLabel = null!;
     private Label? lastLabel, resultTime;
     private ComboBox remoteApps = null!;
     private ToolButton launchButton = null!, setupButton = null!, joinButton = null!, moveButton = null!, sourceButton = null!;
+    private ToolButton voiceSetupButton = null!, voiceRetryButton = null!, voiceAuthorizeButton = null!;
 
     private void HomePage()
     {
@@ -21,6 +23,7 @@ internal sealed partial class MainForm
 
         guidanceCard = Card("VoiceChannel", Glyph.Sound);
         hintLabel = Note(guidanceCard, "", false);
+        autoVoiceLabel = Note(guidanceCard, "");
         var guidance = Actions(guidanceCard);
         joinButton = ButtonFor(guidance, "Join", Glyph.Arrow, () =>
         {
@@ -28,13 +31,15 @@ internal sealed partial class MainForm
                 OpenDiscordChannel(channel);
             return Task.CompletedTask;
         });
-        moveButton = ButtonFor(guidance, "ConfirmMove", Glyph.Check, async () =>
-        {
-            if (hints.Join is not { } target || state?.Voice is not { } current || state.Peer is null)
-                throw new BotError("VoiceFallback");
-            await Change("voice/join", new { target = state.Peer.Id, source = current.ChannelId, target.GuildId, target.ChannelId });
-        }, ButtonKind.Primary);
+        moveButton = ButtonFor(guidance, "ConfirmMove", Glyph.Check, MoveVoiceWithBot, ButtonKind.Primary);
         sourceButton = ButtonFor(guidance, "Source", Glyph.Monitor, () => { Navigate("Current"); return Task.CompletedTask; });
+        voiceRetryButton = ButtonFor(guidance, "RetryAutoFollow", Glyph.Refresh, autoVoice.RetryAsync, ButtonKind.Primary);
+        voiceAuthorizeButton = ButtonFor(guidance, "AuthorizeDiscord", Glyph.Link, autoVoice.AuthorizeAsync, ButtonKind.Primary);
+        voiceSetupButton = ButtonFor(guidance, "VoiceFollowSettings", Glyph.Settings, () =>
+        {
+            Navigate("Remote");
+            return Task.CompletedTask;
+        });
 
         var launch = Card("RemoteLaunch", Glyph.Apps);
         launchHelp = Note(launch, "");
@@ -111,10 +116,31 @@ internal sealed partial class MainForm
             launchHelp.Text = text[reason];
             setupButton.Text = setupButton.AccessibleName = text[action];
         }
-        guidanceCard.Visible = hints.Join is not null || hints.Share is not null;
+        UpdateVoiceGuidance();
+    }
+
+    private void UpdateVoiceGuidance()
+    {
+        if (guidanceCard is null || guidanceCard.IsDisposed) return;
+        var voiceStatus = VoiceFollowStatus;
+        guidanceCard.Visible = hints.Join is not null || hints.Share is not null || voiceStatus is not null;
         joinButton.Visible = hints.Join is not null;
-        moveButton.Visible = hints.Join is { } target && state?.Voice is { Valid: true } local && target.GuildId == local.GuildId;
+        moveButton.Visible = hints.Join is { } target && state?.Voice is { Valid: true } local && target.GuildId == local.GuildId &&
+            (!AutoFollowEnabled || autoVoice.Failure is not null || autoVoice.LeftTarget || autoVoice.CrossedChannels);
+        moveButton.Available = !autoVoice.Busy && !autoVoice.WaitingForVoice && !autoVoice.ManualMovePending &&
+            !voicePairingChanging && !voicePairingAwaitingSync;
         sourceButton.Visible = hints.Share == "Reselect";
-        hintLabel.Text = hints.Join is not null ? text.Format("JoinHint", LocationText(hints.Join)) : hints.Share is null ? "" : ShareText();
+        voiceRetryButton.Visible = autoVoice.CanRetry;
+        voiceAuthorizeButton.Visible = AutoFollowEnabled && autoVoice.AuthorizationBlocked;
+        voiceAuthorizeButton.Available = autoVoice.CanAuthorize;
+        voiceSetupButton.Visible = voiceStatus is not null || hints.Join is not null;
+        autoVoiceLabel.Text = voiceStatus is null ? "" : text[voiceStatus];
+        autoVoiceLabel.Visible = voiceStatus is not null;
+        hintLabel.Text = hints.Join is { } destination
+            ? text.Format(AutoFollowEnabled && autoVoice.Failure is null && !autoVoice.LeftTarget && !autoVoice.CrossedChannels
+                    ? "AutoFollowTarget" : "JoinHint",
+                LocationText(destination))
+            : hints.Share is not null ? ShareText() : "";
+        hintLabel.Visible = hintLabel.Text.Length > 0;
     }
 }

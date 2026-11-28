@@ -144,16 +144,61 @@ internal sealed partial class MainForm
         {
             var peer = state.Peer;
             Note(pair, peer.Name, false); Note(pair, text.Format("DeviceID", peer.Id));
-            ButtonFor(Actions(pair), "Unpair", Glyph.Unlink, () => Change("pair/remove", new { target = peer.Id }), ButtonKind.Danger);
+            ButtonFor(Actions(pair), "Unpair", Glyph.Unlink, () => Unpair(peer.Id), ButtonKind.Danger);
         }
 
         var voice = Card("VoiceFollow", Glyph.Sound);
         var follow = Check(voice, "Follow", settings.Follow);
+        var automatic = Check(voice, "AutoFollowOptIn", AutoFollowEnabled);
+        Note(voice, text["AutoFollowHelp"]);
+        var status = Note(voice, "");
+        var buttons = Actions(voice);
+        var authorize = ButtonFor(buttons, "AuthorizeDiscord", Glyph.Link, autoVoice.AuthorizeAsync);
+        var retry = ButtonFor(buttons, "RetryAutoFollow", Glyph.Refresh, autoVoice.RetryAsync);
+        bool updating = false;
+        void ShowFollow()
+        {
+            updating = true;
+            follow.Checked = settings.Follow;
+            automatic.Checked = AutoFollowEnabled;
+            automatic.Enabled = settings.Follow && (CanOptInToAutoFollow || AutoFollowEnabled);
+            updating = false;
+            var key = VoiceFollowStatus;
+            if (key is null && settings.Follow && !CanOptInToAutoFollow && !voicePairingAwaitingSync && !autoVoice.ManualMovePending)
+                key = state?.Peer is { SameAccount: false } ? "RpcLinkIdentityRequired" : "RpcPairRequired";
+            status.Text = key is null ? "" : text[key];
+            status.Visible = key is not null;
+            authorize.Visible = AutoFollowEnabled;
+            authorize.Available = autoVoice.CanAuthorize;
+            retry.Visible = autoVoice.CanRetry;
+        }
+        void SaveFollow(bool enabled, string? optedPeer)
+        {
+            var oldConsent = settings.AutoFollowPeerId;
+            settings.Follow = enabled;
+            settings.AutoFollowPeerId = optedPeer;
+            if (optedPeer is null) UpdateVoiceFollowState();
+            try { Save(); Report("Saved"); }
+            catch (Exception ex) when (Recoverable(ex))
+            {
+                // A failed write must not grant new movement consent or keep it active after opt-out.
+                if (optedPeer is not null) settings.AutoFollowPeerId = oldConsent;
+                Report(Error(ex));
+            }
+            SetState(state);
+        }
         follow.CheckedChanged += (_, _) =>
         {
-            try { settings.Follow = follow.Checked; Save(); SetState(state); Report("Saved"); }
-            catch (Exception ex) when (Recoverable(ex)) { Report(Error(ex)); }
+            if (!updating) SaveFollow(follow.Checked, follow.Checked ? settings.AutoFollowPeerId : null);
         };
+        automatic.CheckedChanged += (_, _) =>
+        {
+            if (updating) return;
+            if (automatic.Checked && (!CanOptInToAutoFollow || !settings.Follow)) { ShowFollow(); return; }
+            SaveFollow(settings.Follow, automatic.Checked ? state?.Peer?.Id : null);
+        };
+        refreshVoiceSettings = ShowFollow;
+        ShowFollow();
         if (state?.Peer is not { } paired) return;
         var sharing = Card("ScreenSharing", Glyph.Share);
         var share = shareSwitch = Check(sharing, "ShareEnabled", state.Presenter != "");
@@ -197,11 +242,11 @@ internal sealed partial class MainForm
         Note(bot, BotClient.ServiceUrl, false); Note(bot, text.Format("DeviceID", settings.DeviceId));
         if (state is null) Note(bot, text[connectionKey]);
         var bar = Actions(bot);
-        ButtonFor(bar, "Unlink", Glyph.Unlink, async () =>
+        ButtonFor(bar, "Unlink", Glyph.Unlink, () => ChangeVoicePairing(async () =>
         {
             if (client is null) throw new BotError("Unauthorized");
             await client.Post<Reply>("unlink", new { }, closing.Token); Forget();
-        }, ButtonKind.Danger);
+        }), ButtonKind.Danger);
         if (state is null)
         {
             ButtonFor(bar, "Forget", Glyph.Remove, () => { Forget(); return Task.CompletedTask; }, ButtonKind.Danger);
@@ -251,8 +296,8 @@ internal sealed partial class MainForm
     {
         client?.Dispose(); client = null; alarmAcks = []; settings.ForgetDevice();
         ResetMailbox();
-        Save(); connectionKey = "NotLinked";
-        SetState(null); Report("Saved"); Render();
+        connectionKey = "NotLinked";
+        SetState(null); Save(); Report("Saved"); Render();
     }
 
     private void IdlePage()

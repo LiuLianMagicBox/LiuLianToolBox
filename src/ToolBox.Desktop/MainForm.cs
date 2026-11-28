@@ -39,6 +39,9 @@ internal sealed partial class MainForm : Form
         this.store = store; this.settings = settings;
         text = new(settings.Language);
         actions = new(settings, Save, DeviceActions.OpenProgram);
+        autoVoice = new(discordVoice.AuthorizeAsync, discordVoice.JoinAsync);
+        autoVoice.Changed += RefreshVoiceFollowControls;
+        autoVoice.Failed += NotifyVoiceFollowFailure;
         Text = "LiuLianToolBox";
         AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
         Font = desktopFont = DesktopFont(settings.Language);
@@ -134,6 +137,8 @@ internal sealed partial class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         timer.Stop(); timer.Dispose(); closing.Cancel(); client?.Dispose();
+        autoVoice.Observe(null, null, Environment.TickCount64);
+        discordVoice.Dispose();
         ConfigureIdle(null);
         releases.Dispose();
         tray.Visible = false; tray.Dispose(); trayMenu.Dispose(); closing.Dispose();
@@ -175,6 +180,7 @@ internal sealed partial class MainForm : Form
         if (polling || api is null) return;
         polling = true;
         var mailboxAtStart = mailboxRevision;
+        var voicePairingAtStart = voicePairingRevision;
         try
         {
             using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
@@ -182,13 +188,21 @@ internal sealed partial class MainForm : Form
             var snapshot = await api.Post<Snapshot>("sync", new { settings.Name,
                 apps = settings.Apps.Select(a => new AppEntry(a.Id, a.Name)).ToArray(),
                 idleSeconds = idleSession?.ConfirmedSeconds(Environment.TickCount64) ?? 0, acks = alarmAcks }, heartbeat.Token);
-            if (client != api || closing.IsCancellationRequested) return;
+            if (client != api || closing.IsCancellationRequested || voicePairingAtStart != voicePairingRevision) return;
             if (snapshot.Id != settings.DeviceId) throw new BotError("Unauthorized");
             connectionKey = "Online";
             // A heartbeat already in flight when a mailbox save completed may carry the old settings.
             if (mailboxAtStart != mailboxRevision && snapshot.Mailbox is not null && mailboxDraft is { } mail)
                 snapshot = snapshot with { Mailbox = mail.Confirmed };
+            if (!voicePairingChanging) voicePairingAwaitingSync = false;
+            var forgetAutoFollow = !voicePairingChanging && settings.AutoFollowPeerId is { } optedPeer && snapshot.Peer?.Id != optedPeer;
+            if (forgetAutoFollow) settings.AutoFollowPeerId = null;
             SetState(snapshot);
+            if (forgetAutoFollow)
+            {
+                try { Save(); }
+                catch (Exception ex) when (Recoverable(ex)) { Report(Error(ex)); }
+            }
             alarmAcks = actions.AcceptAlarms(snapshot.Alarms);
             actions.ForgetAcknowledgedAlarms(alarmAcks);
             foreach (var job in snapshot.Launches)
@@ -267,6 +281,7 @@ internal sealed partial class MainForm : Form
     {
         var old = state;
         state = next;
+        UpdateVoiceFollowState();
         if (next?.Mailbox is { } mail) UpdateMailbox(mail);
         ConfigureIdle(next?.Idle);
         var source = settings.Source;
@@ -274,7 +289,7 @@ internal sealed partial class MainForm : Form
             peer.Voice.SamePlace(next.Voice) && next.Presenter == next.Id;
         liveSource = canShare && source is not null ? WindowsEnvironment.Sources(text).Find(x => x.Id == source.Id) : null;
         hints = guide.Update(next, settings.Follow, source, liveSource is not null);
-        if (hints.NotifyJoin) Notify(text.Format("JoinHint", LocationText(hints.Join)), targetPage: "Home");
+        if (hints.NotifyJoin && !AutoFollowEnabled) Notify(text.Format("JoinHint", LocationText(hints.Join)), targetPage: "Home");
         if (hints.NotifyShare) Notify(ShareText(), targetPage: "Home");
         var newMenu = Catalog.Menu(next).ToArray();
         if (!newMenu.Contains(page)) { page = "Home"; Render(); return; }
@@ -286,7 +301,7 @@ internal sealed partial class MainForm : Form
             case "Remote" when (old is null) != (next is null) || old?.Peer?.Id != next?.Peer?.Id:
             case "Bot" when (old is null) != (next is null):
                 Render(); break;
-            case "Remote": UpdatePresenter(old, next); break;
+            case "Remote": UpdatePresenter(old, next); refreshVoiceSettings?.Invoke(); break;
             case "Bot": UpdateDefaultDevice(old, next); break;
         }
     }

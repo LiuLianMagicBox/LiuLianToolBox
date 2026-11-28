@@ -90,8 +90,10 @@ func TestToolboxPairingAndRevocation(t *testing.T) {
 	if _, err := s.queue(a, b.ID, "player"); err != tbError("Offline") {
 		t.Fatal(err)
 	}
-	if _, err := tbCall(s, "sync", tb, tbRequest{Name: "B", Apps: []tbApp{{"player", "Player"}}}); err != nil {
+	if snapshot, err := tbCall(s, "sync", tb, tbRequest{Name: "B", Apps: []tbApp{{"player", "Player"}}}); err != nil {
 		t.Fatal(err)
+	} else if snapshot.(tbSnapshot).OwnerID != b.Owner {
+		t.Fatal("sync must identify the authenticated device owner, not the paired owner")
 	}
 	job, err := s.queue(a, b.ID, "player")
 	if err != nil {

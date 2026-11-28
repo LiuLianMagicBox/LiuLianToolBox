@@ -80,7 +80,10 @@ internal sealed class MailboxDraft(MailSettings confirmed)
 public sealed record PrivateChannel(string GuildId, string ChannelId, string Name, int Limit);
 public sealed record Snapshot(string Id, string Name, Channel? Voice, Peer? Peer, string Presenter,
     Device[] Devices, string DefaultDevice, IdleSettings? Idle, MailSettings? Mailbox,
-    Alarm[] Alarms, Launch[] Launches);
+    Alarm[] Alarms, Launch[] Launches)
+{
+    public string? OwnerId { get; init; }
+}
 public sealed record Credentials(string Id, string Token);
 public sealed record LaunchResult(DateTimeOffset At, string Code);
 public sealed record SavedAlarm(Alarm Alarm, bool Fired);
@@ -91,6 +94,8 @@ public sealed class Settings
     public string Language { get; set; } = "ZH_TW";
     public string Name { get; set; } = Environment.MachineName;
     public bool Follow { get; set; }
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal string? AutoFollowPeerId { get; set; }
     public ShareSource? Source { get; set; }
     public List<LocalApp> Apps { get; set; } = [];
     // Older clients stored the issuer of their device credential under "endpoint".
@@ -106,6 +111,7 @@ public sealed class Settings
         CredentialIssuer = BotClient.ServiceUrl;
         DeviceId = id;
         ProtectedToken = protectedToken;
+        AutoFollowPeerId = null;
     }
 
     public void ForgetDevice()
@@ -113,6 +119,7 @@ public sealed class Settings
         CredentialIssuer = null;
         DeviceId = "";
         ProtectedToken = "";
+        AutoFollowPeerId = null;
         Results.Clear();
         Alarms.Clear();
     }
@@ -128,7 +135,7 @@ public sealed class SettingsStore(string path)
         var settings = JsonSerializer.Deserialize<Settings>(File.ReadAllBytes(path), Json) ?? throw new JsonException();
         if (!BotClient.IsOfficialService(settings.CredentialIssuer) &&
             (settings.CredentialIssuer is not null || settings.ProtectedToken != "" || settings.DeviceId != "" ||
-             settings.Results.Count > 0 || settings.Alarms.Count > 0))
+             settings.AutoFollowPeerId is not null || settings.Results.Count > 0 || settings.Alarms.Count > 0))
         {
             settings.ForgetDevice();
             Save(settings);
