@@ -51,7 +51,7 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 
 ### 透過 Vencord 自動開始 Go Live（Windows）
 
-只在**負責分享的電腦**安裝。需要包含此整合的 ToolBox 建置（`v0.4.4` 只有提示）及從原始碼建置的 Vencord；這不是 Discord 官方 RPC 功能。
+只在**負責分享的電腦**安裝。需要 ToolBox `v0.4.5` 或以上版本及從原始碼建置的 Vencord；ToolBox 安裝程式不會安裝此外掛。這不是 Discord 官方 RPC 功能。
 
 1. 依照 [Vencord 自訂外掛安裝說明](https://docs.vencord.dev/installing/custom-plugins/)準備 Vencord 原始碼，把本專案的 [`integrations/vencord/liuLianAutoShare`](integrations/vencord/liuLianAutoShare) 資料夾複製到 Vencord，命名為 `src/userplugins/liuLianAutoShare.discordDesktop`。在 Vencord 根目錄執行 `pnpm build`；首次使用原始碼版時，依其安裝指引執行 `pnpm inject`。
 2. 完全退出並重開 Discord，在「設定 → Vencord → Plugins」啟用 **LiuLianAutoShare**，依提示重新啟動 Discord。然後在 ToolBox 的「本機設定」選取分享來源、啟用 Vencord 自動分享並儲存；在「遠端電腦設定」指定這部電腦負責分享。
