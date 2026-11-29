@@ -302,7 +302,18 @@ internal sealed partial class MainForm : Form
         var source = settings.Source;
         var canShare = next?.Peer is { Online: true, SameAccount: false, Voice.Valid: true } peer &&
             peer.Voice.SamePlace(next.Voice) && next.Presenter == next.Id;
-        liveSource = canShare && source is not null ? WindowsEnvironment.Sources(text).Find(x => x.Id == source.Id) : null;
+        liveSource = null;
+        if (canShare && source is not null)
+        {
+            List<ShareSource> candidates;
+            if (source.Id.StartsWith("camera:", StringComparison.Ordinal))
+            {
+                candidates = [];
+                Webcams.AppendTo(candidates, text);
+            }
+            else candidates = WindowsEnvironment.Sources(text);
+            liveSource = candidates.Find(x => x.Id == source.Id);
+        }
         hints = guide.Update(next, settings.Follow, source, liveSource is not null);
         if (hints.NotifyJoin && !AutoFollowEnabled) Notify(text.Format("JoinHint", LocationText(hints.Join)), targetPage: "Home");
         if (hints.NotifyShare) Notify(ShareText(), targetPage: "Home");

@@ -88,6 +88,7 @@ internal sealed partial class MainForm
         void LoadSources(string? id)
         {
             available = WindowsEnvironment.Sources(text);
+            Webcams.AppendTo(available, text);
             var choices = new List<Choice> { new("", text["ChooseSource"]) };
             choices.AddRange(available.Select(s => new Choice(s.Id, s.Name)));
             if (settings.Source is { } saved && !available.Exists(s => s.Id == saved.Id))
