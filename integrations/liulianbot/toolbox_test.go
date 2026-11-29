@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -142,7 +143,7 @@ func TestToolboxAlarmTargetAndReceipt(t *testing.T) {
 	call("sync", tb, tbRequest{Name: "B"})
 	due := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	args := map[string]string{"time": due.Format(time.RFC3339)}
-	run := func() (string, error) { return s.slash(t.Context(), dg.EnglishUS, "1", "alarm", args, "") }
+	run := func() (string, error) { return s.slash(t.Context(), dg.EnglishUS, "1", "alarm", args) }
 	if _, err := run(); err != tbError("ChooseDevice") {
 		t.Fatal(err)
 	}
@@ -206,11 +207,11 @@ func TestToolboxIdleAndMailRelay(t *testing.T) {
 	call("sync", tbRequest{Name: "B", IdleSeconds: 601})
 	call("idle", tbRequest{Enabled: true, Minutes: 10, Reply: "Back later"})
 	contact := func() string {
-		v, err := s.slash(t.Context(), dg.EnglishUS, "1", "contact", map[string]string{"user": "2"}, "999")
+		v, err := s.contactReply(dg.EnglishUS, "2", "999")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return v
+		return v.body
 	}
 	// A mailbox enabled before address verification existed is no longer valid,
 	// even if the owner is idle and both grants are present.
@@ -241,12 +242,12 @@ func TestToolboxIdleAndMailRelay(t *testing.T) {
 		t.Fatal(contact())
 	}
 	var delivered int
-	s.deliverDM = func(_ context.Context, owner, body, nonce string) error {
-		if owner != "2" || body != "Discord 1\n\nHello" || nonce != relay.ID {
-			t.Fatal(owner, body)
+	s.deliverDM = func(_ context.Context, owner, body, nonce string, attachments []tbMailAttachment) (*dg.Message, error) {
+		if owner != "2" || body != "Discord 1\n\nHello" || nonce != relay.ID || len(attachments) != 0 {
+			t.Fatal(owner, body, len(attachments))
 		}
 		delivered++
-		return nil
+		return nil, nil
 	}
 	if _, err := s.submitMail(t.Context(), dg.EnglishUS, "1", "2", "Hello"); err != nil {
 		t.Fatal(err)
@@ -595,6 +596,150 @@ func TestToolboxSlashRegistrationAndLink(t *testing.T) {
 	}
 }
 
+type tbDiscordTransportFunc func(*http.Request) (*http.Response, error)
+
+func (f tbDiscordTransportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestToolboxDiscordDMIncludesAttachmentsAndNonce(t *testing.T) {
+	s := toolboxFixture(t)
+	t.Setenv("LIULIAN_TOOLBOX_CONFIG", s.configPath)
+	b, f := setupBot(t, nil)
+	defer b.cancel()
+	attachments := []tbMailAttachment{
+		{Filename: "image.png", Data: []byte{0x89, 0x50, 0x4e, 0x47, 0x00}},
+		{Filename: "notes.txt", Data: []byte("notes\n")},
+	}
+	const body, nonce = "For <@1> and @everyone", "fixture-nonce"
+	b.S.Client.Transport = tbDiscordTransportFunc(func(req *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(req.URL.Path, "/channels/700/messages") {
+			return f.RoundTrip(req)
+		}
+		defer req.Body.Close()
+		m, err := req.MultipartReader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		part, err := m.NextPart()
+		if err != nil || part.FormName() != "payload_json" {
+			t.Fatalf("missing Discord JSON payload: %v", err)
+		}
+		var payload struct {
+			Content         string `json:"content"`
+			Nonce           string `json:"nonce"`
+			EnforceNonce    bool   `json:"enforce_nonce"`
+			AllowedMentions struct {
+				Parse []string `json:"parse"`
+			} `json:"allowed_mentions"`
+		}
+		if err := json.NewDecoder(part).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Content != body || payload.Nonce != nonce || !payload.EnforceNonce ||
+			payload.AllowedMentions.Parse == nil || len(payload.AllowedMentions.Parse) != 0 {
+			t.Fatalf("unexpected Discord JSON payload: %+v", payload)
+		}
+		for _, want := range attachments {
+			part, err := m.NextPart()
+			if err != nil || part.FileName() != want.Filename {
+				t.Fatalf("missing Discord attachment %s: %v", want.Filename, err)
+			}
+			if got, err := io.ReadAll(part); err != nil || !bytes.Equal(got, want.Data) {
+				t.Fatalf("incorrect Discord attachment %s: %x, %v", want.Filename, got, err)
+			}
+		}
+		if _, err := m.NextPart(); err != io.EOF {
+			t.Fatalf("unexpected extra multipart part: %v", err)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"701"}`))}, nil
+	})
+	if msg, err := b.toolbox.deliverDM(t.Context(), "1", body, nonce, attachments); err != nil || msg == nil || msg.ID != "701" {
+		t.Fatalf("DM not acknowledged: %v, %v", msg, err)
+	}
+}
+
+func TestToolboxContactRemembersOnlySentIdleResponses(t *testing.T) {
+	const owner, recipient, commandID = "2", "1", "999"
+	offer := tbT(dg.EnglishUS, "MailContactReplyOffer", "<@2>")
+	noReply := tbT(dg.EnglishUS, "NoAutoReply")
+	for _, tc := range []struct {
+		name, reply, response             string
+		idle, eligible, fail, interrupted bool
+	}{
+		{name: "eligible", reply: "Away", response: `{"id":"701","timestamp":"2025-12-31T23:59:31Z","edited_timestamp":"2026-01-01T00:00:01Z"}`, idle: true, eligible: true},
+		{name: "no mailbox", reply: offer, response: `{"id":"701","timestamp":"2025-12-31T23:59:31Z"}`, idle: true},
+		{name: "custom reply matches no auto reply", reply: noReply, response: `{"id":"701"}`, idle: true},
+		{name: "no auto reply", response: `{"id":"701"}`, eligible: true},
+		{name: "failed response", reply: "Away", idle: true, eligible: true, fail: true},
+		{name: "new idle episode before send acknowledgment", reply: "Away", response: `{"id":"701"}`, idle: true, eligible: true, interrupted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := toolboxFixture(t)
+			t.Setenv("LIULIAN_TOOLBOX_CONFIG", s.configPath)
+			b, f := setupBot(t, nil)
+			defer b.cancel()
+			s = b.toolbox
+			now := time.Date(2026, 1, 1, 0, 0, 2, 0, time.UTC)
+			s.now = func() time.Time { return now }
+			if tc.idle {
+				tbIdleVoiceFixtureOwner(s, owner, tc.reply, 120)
+			}
+			if tc.eligible {
+				s.data.user(owner).Mailbox = tbMailbox{Enabled: true, Route: "email", Email: "owner@liulian.dev"}
+			}
+			f.answer = func(c call) (int, string) {
+				if c.method == http.MethodPatch {
+					if tc.fail {
+						return http.StatusForbidden, `{"message":"Cannot edit response"}`
+					}
+					if tc.interrupted {
+						if err := tbIdleVoiceFixtureInterruptIdle(s, owner); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return http.StatusOK, tc.response
+				}
+				return http.StatusNoContent, ""
+			}
+			b.interaction(&dg.Interaction{
+				ID: "700", AppID: "900", GuildID: "10", Token: "contact", Locale: dg.EnglishUS, Type: dg.InteractionApplicationCommand,
+				Member: &dg.Member{User: &dg.User{ID: recipient}},
+				Data: dg.ApplicationCommandInteractionData{ID: commandID, Name: "toolbox", Options: []*dg.ApplicationCommandInteractionDataOption{
+					{Name: "contact", Type: dg.ApplicationCommandOptionSubCommand, Options: []*dg.ApplicationCommandInteractionDataOption{
+						{Name: "user", Type: dg.ApplicationCommandOptionUser, Value: owner},
+					}},
+				}},
+			})
+			want := noReply
+			if tc.idle {
+				want = tc.reply
+				if tc.eligible {
+					want += "\n" + tbT(dg.EnglishUS, "MailEntry", "</toolbox message:"+commandID+">", "<@2>") + "\n" + offer
+				}
+			}
+			calls := f.take()
+			if len(calls) != 2 || calls[0].data["data"].(map[string]any)["flags"] != float64(dg.MessageFlagsEphemeral) ||
+				calls[1].method != http.MethodPatch || calls[1].data["content"] != want {
+				t.Fatalf("unexpected /contact response: %#v; want %q", calls, want)
+			}
+			offers := s.idleReplies.offers[recipient]
+			if !tc.idle || tc.fail {
+				if len(offers) != 0 {
+					t.Fatalf("unexpected idle reply records: %+v", offers)
+				}
+				return
+			}
+			sentAt := now
+			if tc.eligible && !tc.interrupted {
+				sentAt = now.Add(-time.Second)
+			}
+			if len(offers) != 1 || offers[0].owner != owner || offers[0].noticeID != "701" ||
+				offers[0].mailbox != (tc.eligible && !tc.interrupted) || !offers[0].sentAt.Equal(sentAt) {
+				t.Fatalf("unexpected idle reply records: %+v", offers)
+			}
+		})
+	}
+}
+
 func TestToolboxDesktopClients(t *testing.T) {
 	dotnet := os.Getenv("TOOLBOX_TEST_DOTNET")
 	if dotnet == "" {
@@ -609,7 +754,7 @@ func TestToolboxDesktopClients(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/", s.serve)
 	mux.HandleFunc("POST /simulate-discord-alarm", func(w http.ResponseWriter, r *http.Request) {
-		_, err := s.slash(r.Context(), dg.EnglishUS, "2", "alarm", map[string]string{"pc": "Beta", "time": time.Now().Add(time.Hour).Format(time.RFC3339)}, "999")
+		_, err := s.slash(r.Context(), dg.EnglishUS, "2", "alarm", map[string]string{"pc": "Beta", "time": time.Now().Add(time.Hour).Format(time.RFC3339)})
 		if err != nil {
 			http.Error(w, "alarm failed", 400)
 			return

@@ -2,10 +2,13 @@ package bot
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/pem"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/http/httptest"
 	"net/mail"
@@ -22,9 +25,13 @@ import (
 // authenticated MailServer fixture. The child trusts only the fixture's test CA
 // in addition to its operating system's certificates.
 func TestToolboxSMTPSession(t *testing.T) {
+	attachments := []tbMailAttachment{
+		{Filename: tbMailFilename("../報告\r\nX-Bad: value?.bin"), Data: bytes.Repeat([]byte{0, '\r', '\n', 0xff}, 30)},
+		{Filename: "empty.txt", Data: []byte{}},
+	}
 	envelopes := []tbEnvelope{
-		{"email", "owner@example.invalid", strings.Repeat("a", 20), strings.Repeat("b", 48), "Discord 1\n\n留言"},
-		{"dm", "owner@example.invalid", strings.Repeat("a", 20), strings.Repeat("b", 48), "Discord 1\n\n留言"},
+		{Route: "email", To: "owner@example.invalid", ID: strings.Repeat("a", 20), Proof: strings.Repeat("b", 48), Body: "Discord 1\n\n留言", Attachments: attachments},
+		{Route: "dm", To: "owner@example.invalid", ID: strings.Repeat("a", 20), Proof: strings.Repeat("b", 48), Body: "Discord 1\n\n留言", Attachments: attachments},
 		{Route: "verify", To: "owner@liulian.dev", Body: "123456\n\nVerify your LiuLianToolBox mailbox."},
 	}
 	if port := os.Getenv("TOOLBOX_TEST_SMTP_PORT"); port != "" {
@@ -103,9 +110,43 @@ func TestToolboxSMTPSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, msg.Body))
-		if err != nil || string(body) != envelope.Body {
-			t.Fatal("changed SMTP payload", err)
+		decode := func(r io.Reader) []byte {
+			t.Helper()
+			b, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, r))
+			if err != nil {
+				t.Fatal("invalid SMTP base64", err)
+			}
+			return b
+		}
+		if len(envelope.Attachments) == 0 {
+			if string(decode(msg.Body)) != envelope.Body {
+				t.Fatal("changed plain SMTP payload")
+			}
+		} else {
+			kind, params, err := mime.ParseMediaType(msg.Header.Get("Content-Type"))
+			if err != nil || kind != "multipart/mixed" {
+				t.Fatal("expected multipart attachment message")
+			}
+			pieces := multipart.NewReader(msg.Body, params["boundary"])
+			text, err := pieces.NextRawPart()
+			if err != nil || text.Header.Get("Content-Type") != "text/plain; charset=UTF-8" ||
+				text.Header.Get("Content-Transfer-Encoding") != "base64" || string(decode(text)) != envelope.Body {
+				t.Fatal("changed multipart text")
+			}
+			for _, expected := range envelope.Attachments {
+				part, err := pieces.NextRawPart()
+				if err != nil || part.FileName() != expected.Filename || part.Header.Get("X-Bad") != "" ||
+					part.Header.Get("Content-Transfer-Encoding") != "base64" || !bytes.Equal(decode(part), expected.Data) {
+					t.Fatal("changed MIME attachment or unsafe filename")
+				}
+			}
+			if _, err := pieces.NextRawPart(); err != io.EOF {
+				t.Fatal("missing MIME close or unexpected extra part", err)
+			}
+			// Drain SMTP DATA's terminator, including any multipart epilogue.
+			if _, err := io.Copy(io.Discard, msg.Body); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if (route == "dm") != (msg.Header.Get("X-ToolBox-Proof") != "") {
 			t.Fatal("wrong relay proof")

@@ -8,14 +8,19 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"math/big"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	dg "github.com/bwmarrin/discordgo"
 )
@@ -191,6 +196,7 @@ func (s *tbBridge) setMailbox(cfg tbConfig, owner string, in tbRequest) error {
 
 type tbEnvelope struct {
 	Route, To, ID, Proof, Body string
+	Attachments                []tbMailAttachment
 }
 
 // net/smtp exposes its text protocol connection for extensions such as RFC 3461.
@@ -211,6 +217,9 @@ func tbSMTP(ctx context.Context, c tbConfig, e tbEnvelope) error {
 	if !tbAddress(m.From) || !tbAddress(e.To) || m.Host == "" || m.Username == "" || password == "" {
 		return tbError("MailUnavailable")
 	}
+	if strings.ContainsAny(e.ID, "\r\n") || strings.ContainsAny(e.Proof, "\r\n") {
+		return tbError("MailUnavailable")
+	}
 	if m.Port == 0 {
 		m.Port = 465
 	}
@@ -220,7 +229,15 @@ func tbSMTP(ctx context.Context, c tbConfig, e tbEnvelope) error {
 		return tbError("MailUnavailable")
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(12 * time.Second))
+	deadline := time.Now().Add(12 * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if conn.SetDeadline(deadline) != nil {
+		return tbError("MailUnavailable")
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	client, err := smtp.NewClient(conn, m.Host)
 	if err != nil {
 		return tbError("MailUnavailable")
@@ -247,24 +264,8 @@ func tbSMTP(ctx context.Context, c tbConfig, e tbEnvelope) error {
 	if err != nil {
 		return tbError("MailUnavailable")
 	}
-	subject := "LiuLianToolBox"
-	if e.Route == "verify" {
-		subject += " mailbox verification"
-	}
-	header := "From: " + m.From + "\r\nTo: " + e.To + "\r\nSubject: " + subject + "\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\n"
-	if e.Route == "dm" {
-		header += "X-ToolBox-ID: " + e.ID + "\r\nX-ToolBox-Proof: " + e.Proof + "\r\n"
-	}
-	header += "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-	encoded := base64.StdEncoding.EncodeToString([]byte(e.Body))
-	var msg strings.Builder
-	msg.WriteString(header)
-	for len(encoded) > 0 {
-		n := min(76, len(encoded))
-		msg.WriteString(encoded[:n] + "\r\n")
-		encoded = encoded[n:]
-	}
-	if _, err := fmt.Fprint(w, msg.String()); err != nil {
+	if tbSMTPWriteData(w, m.From, e) != nil || ctx.Err() != nil {
+		// Do not close the DATA writer: closing would submit a partial message.
 		return tbError("MailUnavailable")
 	}
 	if err := w.Close(); err != nil {
@@ -273,33 +274,203 @@ func tbSMTP(ctx context.Context, c tbConfig, e tbEnvelope) error {
 	return nil // SMTP accepted the queued message.
 }
 
+func tbSMTPWriteData(w io.Writer, from string, e tbEnvelope) error {
+	subject := "LiuLianToolBox"
+	if e.Route == "verify" {
+		subject += " mailbox verification"
+	}
+	header := "From: " + from + "\r\nTo: " + e.To + "\r\nSubject: " + subject + "\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\n"
+	if e.Route == "dm" {
+		header += "X-ToolBox-ID: " + e.ID + "\r\nX-ToolBox-Proof: " + e.Proof + "\r\n"
+	}
+	header += "MIME-Version: 1.0\r\n"
+	if len(e.Attachments) == 0 {
+		if _, err := io.WriteString(w, header+"Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"); err != nil {
+			return err
+		}
+		return tbMailBase64(w, []byte(e.Body))
+	}
+
+	mw := multipart.NewWriter(w)
+	if _, err := io.WriteString(w, header+"Content-Type: multipart/mixed; boundary="+mw.Boundary()+"\r\n\r\n"); err != nil {
+		return err
+	}
+	text, err := mw.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              {"text/plain; charset=UTF-8"},
+		"Content-Transfer-Encoding": {"base64"},
+	})
+	if err != nil {
+		return err
+	}
+	if err := tbMailBase64(text, []byte(e.Body)); err != nil {
+		return err
+	}
+	for _, attachment := range e.Attachments {
+		part, err := mw.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {"application/octet-stream"},
+			"Content-Transfer-Encoding": {"base64"},
+			"Content-Disposition": {mime.FormatMediaType("attachment", map[string]string{
+				"filename": attachment.Filename,
+			})},
+		})
+		if err != nil {
+			return err
+		}
+		if err := tbMailBase64(part, attachment.Data); err != nil {
+			return err
+		}
+	}
+	return mw.Close()
+}
+
+// Encode directly to the SMTP writer, wrapping at the MIME limit of 76 columns.
+func tbMailBase64(w io.Writer, data []byte) error {
+	var line [78]byte
+	for len(data) != 0 {
+		n := min(57, len(data))
+		width := base64.StdEncoding.EncodedLen(n)
+		base64.StdEncoding.Encode(line[:width], data[:n])
+		line[width], line[width+1] = '\r', '\n'
+		if _, err := w.Write(line[:width+2]); err != nil {
+			return err
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
 func (s *tbBridge) submitMail(ctx context.Context, lang dg.Locale, sender, owner, text string) (string, error) {
 	if !tbText(text, 1000) {
 		return "", tbError("InvalidInput")
 	}
+	return s.submitMailboxMail(ctx, lang, sender, owner, "Discord "+sender+"\n\n"+text, false, nil)
+}
+
+func (s *tbBridge) submitIdleMail(ctx context.Context, lang dg.Locale, sender, owner, text string, in []*dg.MessageAttachment) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, tbMailAttachmentTimeout)
+	defer cancel()
+	if !utf8.ValidString(text) || utf8.RuneCountInString(text) > 4000 || (text == "" && len(in) == 0) {
+		return "", tbError("InvalidInput")
+	}
+	sources, links, err := tbPlanDiscordAttachments(in)
+	if err != nil {
+		return "", err
+	}
+	body := "Discord " + sender + "\n\n" + text
+	if links {
+		var msg strings.Builder
+		msg.WriteString(body)
+		msg.WriteString("\n\n")
+		msg.WriteString(tbT(lang, "MailAttachmentLinksBody"))
+		for _, file := range sources {
+			msg.WriteString("\n\n")
+			msg.WriteString(file.filename)
+			msg.WriteByte('\n')
+			msg.WriteString(file.link)
+		}
+		body = msg.String()
+	}
+	if len(body) > tbMaxMailBodyBytes {
+		return "", tbError("InvalidInput")
+	}
+	var load func(context.Context) ([]tbMailAttachment, error)
+	if len(sources) != 0 && !links {
+		load = func(ctx context.Context) ([]tbMailAttachment, error) {
+			return tbCopyDiscordAttachments(ctx, tbDiscordAttachmentClient, sources)
+		}
+	}
+	return s.submitMailboxMail(ctx, lang, sender, owner, body, links, load)
+}
+
+type tbMailTarget struct {
+	mailbox tbMailbox
+	to      string
+}
+
+// idleMailTarget is called with mu held.
+func (s *tbBridge) idleMailTarget(cfg tbConfig, owner string) (tbMailTarget, error) {
+	p := s.data.Users[owner]
+	to, err := p.mailboxDestination(cfg, owner)
+	if err != nil {
+		return tbMailTarget{}, err
+	}
+	if !s.isIdle(owner, p.Idle) {
+		return tbMailTarget{}, tbError("Denied")
+	}
+	return tbMailTarget{mailbox: p.Mailbox, to: to}, nil
+}
+
+func (s *tbBridge) submitMailboxMail(ctx context.Context, lang dg.Locale, sender, owner, body string, links bool, load func(context.Context) ([]tbMailAttachment, error)) (string, error) {
 	cfg, err := tbSettings(s.configPath)
 	if err != nil {
 		return "", err
 	}
+	var attachments []tbMailAttachment
+	var expected tbMailTarget
+	if load != nil {
+		s.mu.Lock()
+		expected, err = s.idleMailTarget(cfg, owner)
+		s.mu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		select {
+		case tbMailAttachmentSlots <- struct{}{}:
+			defer func() { <-tbMailAttachmentSlots }()
+		case <-ctx.Done():
+			return "", tbError("MailAttachmentUnavailable")
+		}
+		if ctx.Err() != nil {
+			return "", tbError("MailAttachmentUnavailable")
+		}
+		cfg, err = tbSettings(s.configPath)
+		if err != nil {
+			return "", err
+		}
+		s.mu.Lock()
+		current, err := s.idleMailTarget(cfg, owner)
+		s.mu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		if current != expected {
+			return "", tbError("Denied")
+		}
+		attachments, err = load(ctx)
+		if err != nil {
+			return "", err
+		}
+		if ctx.Err() != nil {
+			return "", tbError("MailAttachmentUnavailable")
+		}
+		cfg, err = tbSettings(s.configPath)
+		if err != nil {
+			return "", err
+		}
+		return s.queueMailboxMail(ctx, cfg, lang, sender, owner, body, links, attachments, &expected)
+	}
+	return s.queueMailboxMail(ctx, cfg, lang, sender, owner, body, links, nil, nil)
+}
+
+func (s *tbBridge) queueMailboxMail(ctx context.Context, cfg tbConfig, lang dg.Locale, sender, owner, body string, links bool, attachments []tbMailAttachment, expected *tbMailTarget) (string, error) {
+	attachmentHash := tbMailAttachmentHash(attachments)
 	s.mu.Lock()
-	p := s.data.Users[owner]
-	to, err := p.mailboxDestination(cfg, owner)
+	target, err := s.idleMailTarget(cfg, owner)
 	if err != nil {
 		s.mu.Unlock()
 		return "", err
 	}
-	if !s.isIdle(owner, p.Idle) {
+	if expected != nil && target != *expected {
 		s.mu.Unlock()
 		return "", tbError("Denied")
 	}
-	route := p.Mailbox.Route
+	route := target.mailbox.Route
 	proof := tbRandom()
 	id := tbRandom()[:20]
-	body := "Discord " + sender + "\n\n" + text
 	receipt := &tbReceipt{Owner: owner, Sender: sender, Route: route, Status: "Submitting",
-		ProofHash: tbHash(proof), BodyHash: tbHash(body), At: s.now()}
+		ProofHash: tbHash(proof), BodyHash: tbHash(body), AttachmentHash: attachmentHash, At: s.now()}
 	if route == "dm" {
-		receipt.MailboxHash = tbHash(p.Mailbox.Email)
+		receipt.MailboxHash = tbHash(target.mailbox.Email)
 	}
 	err = s.change(func() {
 		for key, r := range s.data.Receipts {
@@ -314,7 +485,7 @@ func (s *tbBridge) submitMail(ctx context.Context, lang dg.Locale, sender, owner
 		return "", err
 	}
 	result := "MailAccepted"
-	if err = s.sendMail(ctx, cfg, tbEnvelope{route, to, id, proof, body}); err != nil {
+	if err = s.sendMail(ctx, cfg, tbEnvelope{Route: route, To: target.to, ID: id, Proof: proof, Body: body, Attachments: attachments}); err != nil {
 		result = "MailUnavailable"
 		if err == tbError("Uncertain") {
 			result = "Uncertain"
@@ -330,16 +501,27 @@ func (s *tbBridge) submitMail(ctx context.Context, lang dg.Locale, sender, owner
 	} else {
 		result = rec.Status
 	}
-	return tbT(lang, "ReceiptIssued", tbT(lang, result), id), nil
+	msg := tbT(lang, "ReceiptIssued", tbT(lang, result), id)
+	if links {
+		switch result {
+		case "MailAccepted", "DmDelivered", "EmailDelivered", "EmailFailed", "EmailDelayed", "DeliveryReview", "Uncertain":
+			msg = tbT(lang, "MailAttachmentLinks") + "\n" + msg
+		}
+	}
+	return msg, nil
 }
 
 func (s *tbBridge) mailReceived(ctx context.Context, in tbRequest) error {
 	// The relay can only complete the specific envelope it received via SMTP.
+	if len(in.Body) > tbMaxMailBodyBytes || !tbValidMailAttachments(in.Attachments) {
+		return tbError("InvalidInput")
+	}
+	bodyHash, attachmentHash := tbHash(in.Body), tbMailAttachmentHash(in.Attachments)
 	s.mailMu.Lock()
 	defer s.mailMu.Unlock()
 	s.mu.Lock()
 	r := s.data.Receipts[in.ID]
-	if r == nil || r.Route != "dm" || in.Proof == "" || r.ProofHash != tbHash(in.Proof) || r.BodyHash != tbHash(in.Body) {
+	if !tbMailRelayProof(r, in.Proof) || r.BodyHash != bodyHash || r.AttachmentHash != attachmentHash {
 		s.mu.Unlock()
 		return tbError("Denied")
 	}
@@ -378,7 +560,7 @@ func (s *tbBridge) mailReceived(ctx context.Context, in tbRequest) error {
 	}
 	delivery, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err = s.deliverDM(delivery, owner, in.Body, in.ID); err != nil {
+	if err = s.deliverMailDM(delivery, owner, in); err != nil {
 		return tbError("Uncertain")
 	}
 	s.mu.Lock()

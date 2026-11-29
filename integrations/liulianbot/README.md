@@ -32,6 +32,8 @@ Bot 使用驗證憑證的 SMTPS 向 MailServer 提交郵件，預設使用 465 �
 
 在可存取專用信箱的主機提供 `TOOLBOX_IMAP_HOST`、`TOOLBOX_IMAP_USER`、`TOOLBOX_IMAP_PASSWORD` 及 `TOOLBOX_URL`，然後定期執行轉送程式。`TOOLBOX_URL` 指向可存取 `/v1/mail/received` 及 `/v1/mail/status` 的內部 HTTPS 入口。這兩條路徑只供郵件轉送使用。轉送程式透過 IMAPS 993 讀取未讀郵件，Bot 確認後才標為已讀。可使用相同的專用信箱接收 DM 中轉與 DSN。SMTP 密碼、IMAP 密碼及真實收件地址均應放在部署環境。
 
+私訊留言的附件會經 SMTP 以 MIME 檔案轉送；Discord 收件亦會收到原檔。每則最多 10 個檔案，每檔 10 MiB、合計 16 MiB。超出大小限制時，Bot 會標明改用可能過期的 Discord 下載連結。部署附件支援時要一併更新 `forward_mail.py`，並只在內部 `/v1/mail/received` 回呼入口允許 22 MiB 的請求；其他路徑毋須提高上限。
+
 ```sh
 python3 integrations/mailserver/forward_mail.py
 ```

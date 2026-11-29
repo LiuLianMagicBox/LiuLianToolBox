@@ -13,13 +13,14 @@ import (
 )
 
 type tbRequest struct {
-	Code, Name, Target, App, ID, Result, Source         string
-	IdleSeconds                                        int64
-	Apps                                               []tbApp
-	Acks                                               []string
-	Enabled                                            bool
-	Minutes, Limit                                     int
+	Code, Name, Target, App, ID, Result, Source          string
+	IdleSeconds                                          int64
+	Apps                                                 []tbApp
+	Acks                                                 []string
+	Enabled                                              bool
+	Minutes, Limit                                       int
 	Reply, Route, Email, GuildID, ChannelID, Proof, Body string
+	Attachments                                          []tbMailAttachment `json:"attachments,omitempty"`
 }
 
 func (s *tbBridge) start(b *Bot) error {
@@ -55,14 +56,46 @@ func (s *tbBridge) serve(w http.ResponseWriter, r *http.Request) {
 		tbWriteError(w, 404, "InvalidInput")
 		return
 	}
+	route := strings.TrimPrefix(r.URL.Path, "/v1/")
+	limit := int64(64 << 10)
+	var relayID, relayProof string
+	if route == "mail/received" {
+		relayID, relayProof = r.Header.Get("X-ToolBox-ID"), r.Header.Get("X-ToolBox-Proof")
+		if relayID != "" || relayProof != "" {
+			if !s.authorizeMailRelay(relayID, relayProof) {
+				tbWriteError(w, 403, "Denied")
+				return
+			}
+			// Bound decoded bodies in flight, even if someone resends a valid proof.
+			if !s.mailRequestMu.TryLock() {
+				w.Header().Set("Retry-After", "1")
+				tbWriteError(w, 429, "TooMany")
+				return
+			}
+			defer s.mailRequestMu.Unlock()
+			limit = tbMaxMailRelayRequestBytes
+		}
+	}
+	if r.ContentLength > limit {
+		tbWriteError(w, 400, "InvalidInput")
+		return
+	}
 	var in tbRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&in) != nil || decoder.Decode(&struct{}{}) != io.EOF {
 		tbWriteError(w, 400, "InvalidInput")
 		return
 	}
-	route := strings.TrimPrefix(r.URL.Path, "/v1/")
+	if route == "mail/received" {
+		if (relayID != "" && (in.ID != relayID || in.Proof != relayProof)) || (relayID == "" && len(in.Attachments) > 0) {
+			tbWriteError(w, 403, "Denied")
+			return
+		}
+	} else if in.Attachments != nil {
+		tbWriteError(w, 400, "InvalidInput")
+		return
+	}
 	out, err := s.dispatch(r, route, in)
 	if err != nil {
 		var e tbError

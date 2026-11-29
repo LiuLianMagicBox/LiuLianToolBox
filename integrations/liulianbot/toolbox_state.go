@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	dg "github.com/bwmarrin/discordgo"
 )
 
 type tbError string
@@ -61,8 +63,8 @@ type tbDevice struct {
 
 type tbReceipt struct {
 	Owner, Sender, Route, Status, ProofHash, BodyHash string
-	MailboxHash                                     string `json:",omitempty"`
-	At                                              time.Time
+	MailboxHash, AttachmentHash                       string `json:",omitempty"`
+	At                                                time.Time
 }
 
 type tbData struct {
@@ -129,9 +131,11 @@ type tbBridge struct {
 	channels                      func(context.Context, string) ([]tbPrivate, error)
 	edit                          func(context.Context, string, tbPrivate) error
 	move                          func(context.Context, string, tbRequest) error
-	deliverDM                     func(context.Context, string, string, string) error
+	deliverDM                     func(context.Context, string, string, string, []tbMailAttachment) (*dg.Message, error)
 	sendMail                      func(context.Context, tbConfig, tbEnvelope) error
 	mailMu                        sync.Mutex
+	mailRequestMu                 sync.Mutex
+	idleReplies                   tbIdleReplyState
 }
 
 func tbRandom() string {
@@ -318,6 +322,7 @@ func (s *tbBridge) stopJobs(id string) {
 }
 
 func (s *tbBridge) revoke(d *tbDevice) error {
+	end := false
 	err := s.change(func() {
 		s.clearPair(d)
 		delete(s.data.Devices, d.ID)
@@ -325,15 +330,19 @@ func (s *tbBridge) revoke(d *tbDevice) error {
 		if u.DefaultDevice == d.ID {
 			u.DefaultDevice = ""
 		}
-		if len(s.data.IdleNotices[d.Owner]) != 0 {
-			_, reported := s.live[d.ID]
+		_, reported := s.live[d.ID]
+		if reported || len(s.data.IdleNotices[d.Owner]) != 0 {
 			idle := s.idleStatus(d.Owner, u.Idle, s.now())
-			if idle == tbIdleInactive || (idle == tbIdleUnknown && reported) {
+			end = idle == tbIdleInactive || (idle == tbIdleUnknown && reported)
+			if end {
 				delete(s.data.IdleNotices, d.Owner)
 			}
 		}
 	})
 	if err == nil {
+		if end {
+			s.invalidateIdleReplies(d.Owner)
+		}
 		delete(s.live, d.ID)
 		s.stopJobs(d.ID)
 	}

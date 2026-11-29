@@ -55,6 +55,7 @@ func (s *tbBridge) idlePreference(owner string) tbIdle {
 // Episode operations run under mu. Boundaries and reservations are persisted;
 // ordinary idle heartbeats only update the live state.
 func (s *tbBridge) endIdleEpisode(owner string) error {
+	s.invalidateIdleReplies(owner)
 	if len(s.data.IdleNotices[owner]) == 0 {
 		return nil
 	}
@@ -62,14 +63,17 @@ func (s *tbBridge) endIdleEpisode(owner string) error {
 }
 
 func (s *tbBridge) syncIdleLive(d *tbDevice, live tbLive, grant tbGrant) error {
-	if len(s.data.IdleNotices[d.Owner]) == 0 {
+	reserved := len(s.data.IdleNotices[d.Owner]) != 0
+	pref := s.idlePreference(d.Owner)
+	if !reserved && (!pref.Enabled || pref.Reply == "") {
 		s.live[d.ID] = live
 		return nil
 	}
-	pref := s.idlePreference(d.Owner)
 	before := s.idleStatus(d.Owner, pref, live.Seen)
 	s.live[d.ID] = live
-	if !grant.Idle || before == tbIdleInactive || s.idleStatus(d.Owner, pref, live.Seen) != tbIdleActive {
+	after := s.idleStatus(d.Owner, pref, live.Seen)
+	end := !grant.Idle || before == tbIdleInactive || after != tbIdleActive
+	if end && (reserved || before == tbIdleActive || after == tbIdleActive) {
 		return s.endIdleEpisode(d.Owner)
 	}
 	return nil
@@ -77,20 +81,24 @@ func (s *tbBridge) syncIdleLive(d *tbDevice, live tbLive, grant tbGrant) error {
 
 func (s *tbBridge) setIdlePreference(owner string, pref tbIdle) error {
 	old := s.idlePreference(owner)
-	end := false
-	if len(s.data.IdleNotices[owner]) != 0 {
-		now := s.now()
-		end = s.idleStatus(owner, old, now) == tbIdleInactive || s.idleStatus(owner, pref, now) == tbIdleInactive
+	if old == pref && len(s.data.IdleNotices[owner]) == 0 {
+		return nil
 	}
+	now := s.now()
+	end := s.idleStatus(owner, old, now) == tbIdleInactive || s.idleStatus(owner, pref, now) == tbIdleInactive
 	if old == pref && !end {
 		return nil
 	}
-	return s.change(func() {
+	err := s.change(func() {
 		s.data.user(owner).Idle = pref
 		if end {
 			delete(s.data.IdleNotices, owner)
 		}
 	})
+	if err == nil && end {
+		s.invalidateIdleReplies(owner)
+	}
+	return err
 }
 
 // reserveIdleNotice is called with mu held. Once a reservation is saved, an

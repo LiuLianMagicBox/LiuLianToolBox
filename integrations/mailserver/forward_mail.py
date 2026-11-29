@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run periodically for the dedicated ToolBox relay mailbox."""
+import base64
 import email
 import email.policy
 import imaplib
@@ -12,13 +13,61 @@ import urllib.parse
 import urllib.request
 
 
+MAX_RAW_EMAIL_BYTES = 24 << 20  # MIME base64 plus transfer line wrapping and headers.
+MAX_BODY_BYTES = 40 << 10
+MAX_ATTACHMENT_BYTES = 10 << 20
+MAX_ATTACHMENT_TOTAL_BYTES = 16 << 20
+MAX_ATTACHMENTS = 10
+MAX_FILENAME_BYTES = 120
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 
+def dm_content(msg):
+    mixed = msg.get_content_type() == "multipart/mixed"
+    parts = iter(msg.iter_parts()) if mixed else iter(())
+    body = next(parts, None) if mixed else msg
+    if msg.defects or body is None or body.get_content_type() != "text/plain":
+        return None
+    text = body.get_content()
+    if body.defects or len(text.encode("utf-8")) > MAX_BODY_BYTES:
+        return None
+    result = {"body": text}
+    if not mixed:
+        return result
+    files = []
+    total = 0
+    for part in parts:
+        if (len(files) >= MAX_ATTACHMENTS or part.is_multipart()
+                or part.get_content_disposition() != "attachment"
+                or str(part["Content-Transfer-Encoding"]).strip().lower() != "base64"):
+            return None
+        filename = part.get_filename()
+        if not filename or len(filename.encode("utf-8")) > MAX_FILENAME_BYTES:
+            return None
+        data = part.get_payload(decode=True)
+        if data is None or part.defects or len(data) > MAX_ATTACHMENT_BYTES:
+            return None
+        total += len(data)
+        if total > MAX_ATTACHMENT_TOTAL_BYTES:
+            return None
+        files.append({"filename": filename, "data": base64.b64encode(data).decode("ascii")})
+    if not files:
+        return None
+    result["attachments"] = files
+    return result
+
+
 def envelope(raw):
-    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    if len(raw) > MAX_RAW_EMAIL_BYTES:
+        return None
+    try:
+        msg = email.message_from_bytes(raw, policy=email.policy.default)
+    except (ValueError, RecursionError):
+        return None
     if msg.get_content_type() == "multipart/report":
         part = next((p for p in msg.walk() if p.get_content_type() == "message/delivery-status"), None)
         if part is None:
@@ -37,9 +86,13 @@ def envelope(raw):
     proof = str(msg.get("X-ToolBox-Proof", ""))
     if not re.fullmatch("[a-f0-9]{20}", receipt) or not re.fullmatch("[a-f0-9]{48}", proof):
         return None
-    if msg.get_content_type() != "text/plain":
+    try:
+        content = dm_content(msg)
+    except (LookupError, ValueError):
         return None
-    return "received", {"id": receipt, "proof": proof, "body": msg.get_content()}
+    if content is None:
+        return None
+    return "received", {"id": receipt, "proof": proof, **content}
 
 
 def forward():
@@ -53,7 +106,7 @@ def forward():
         box.login(os.environ["TOOLBOX_IMAP_USER"], os.environ["TOOLBOX_IMAP_PASSWORD"])
         if box.select("INBOX")[0] != "OK":
             raise OSError("Cannot select INBOX")
-        status, data = box.uid("search", None, "UNSEEN", "SMALLER", "131072")
+        status, data = box.uid("search", None, "UNSEEN", "SMALLER", str(MAX_RAW_EMAIL_BYTES + 1))
         if status != "OK":
             raise OSError("Cannot search the relay mailbox")
         for uid in data[0].split():
@@ -68,9 +121,12 @@ def forward():
             if not item:
                 continue
             route, payload = item
-            request = urllib.request.Request(endpoint + route, json.dumps(payload).encode(), {"Content-Type": "application/json"})
+            headers = {"Content-Type": "application/json"}
+            if route == "received":
+                headers.update({"X-ToolBox-ID": payload["id"], "X-ToolBox-Proof": payload["proof"]})
+            request = urllib.request.Request(endpoint + route, json.dumps(payload, ensure_ascii=False).encode(), headers)
             try:
-                with opener.open(request, timeout=15) as response:
+                with opener.open(request, timeout=25) as response:
                     if response.status != 200 or json.load(response).get("code") != "Saved":
                         failed = True
                         continue

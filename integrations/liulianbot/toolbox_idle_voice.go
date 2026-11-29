@@ -7,7 +7,11 @@ import (
 	dg "github.com/bwmarrin/discordgo"
 )
 
-type tbIdleVoiceNotice struct{ owner, reply, nonce string }
+type tbIdleVoiceNotice struct {
+	owner, reply, nonce string
+	mailbox             bool
+	epoch               tbIdleReplyEpoch
+}
 
 func (b *Bot) toolboxVoiceStateUpdate(_ *dg.Session, event *dg.VoiceStateUpdate) {
 	if event == nil || event.VoiceState == nil || event.GuildID == "" || event.ChannelID == "" || event.UserID == "" {
@@ -37,7 +41,10 @@ func (b *Bot) toolboxVoiceStateUpdate(_ *dg.Session, event *dg.VoiceStateUpdate)
 			}
 			ctx, cancel := context.WithTimeout(b.ctx, 10*time.Second)
 			// deliverDM suppresses all allowed mentions, including these owner links.
-			err := b.toolbox.deliverDM(ctx, recipient, "<@"+notice.owner+">:\n"+notice.reply, notice.nonce)
+			msg, err := b.toolbox.deliverDM(ctx, recipient, "<@"+notice.owner+">:\n"+notice.reply, notice.nonce, nil)
+			if err == nil {
+				b.toolbox.rememberIdleDelivery(recipient, notice.owner, notice.mailbox, msg, notice.epoch, false)
+			}
 			cancel()
 			report("ToolBox idle voice DM", err)
 		}
@@ -48,7 +55,7 @@ func (b *Bot) reserveToolboxIdleVoice(guild, channel, recipient string, memberKn
 	s := b.toolbox
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	peers := b.toolboxIdleVoicePeers(guild, channel, recipient, memberKnown)
+	peers, lang := b.toolboxIdleVoicePeers(guild, channel, recipient, memberKnown)
 	if len(peers) == 0 {
 		return nil
 	}
@@ -61,6 +68,11 @@ func (b *Bot) reserveToolboxIdleVoice(guild, channel, recipient string, memberKn
 	for _, peer := range peers {
 		peer.reply, peer.nonce = s.reserveIdleNotice(peer.owner, recipient, c.Users[peer.owner])
 		if peer.reply != "" {
+			peer.epoch = s.idleReplyEpoch()
+			if _, err := s.data.Users[peer.owner].mailboxDestination(c, peer.owner); err == nil {
+				peer.mailbox = true
+				peer.reply += "\n" + tbT(lang, "MailVoiceReplyOffer", "<@"+peer.owner+">")
+			}
 			reserved = append(reserved, peer)
 		}
 	}
@@ -68,18 +80,18 @@ func (b *Bot) reserveToolboxIdleVoice(guild, channel, recipient string, memberKn
 }
 
 // toolboxIdleVoicePeers takes a fresh snapshot under the bridge lock, before reserving notices.
-func (b *Bot) toolboxIdleVoicePeers(guild, channel, recipient string, memberKnown bool) []tbIdleVoiceNotice {
+func (b *Bot) toolboxIdleVoicePeers(guild, channel, recipient string, memberKnown bool) ([]tbIdleVoiceNotice, dg.Locale) {
 	b.S.RLock()
 	ready := b.S.StateEnabled && b.S.DataReady
 	b.S.RUnlock()
 	st := b.S.State
 	if !ready || st == nil {
-		return nil
+		return nil, ""
 	}
 	st.RLock()
 	defer st.RUnlock()
 	if !st.TrackVoice || (st.User != nil && st.User.ID == recipient) {
-		return nil
+		return nil, ""
 	}
 	for _, g := range st.Guilds {
 		if g == nil || g.ID != guild || g.Unavailable {
@@ -94,7 +106,7 @@ func (b *Bot) toolboxIdleVoicePeers(guild, channel, recipient string, memberKnow
 				}
 			}
 			if !memberKnown {
-				return nil
+				return nil, ""
 			}
 		}
 		var peers []tbIdleVoiceNotice
@@ -110,9 +122,9 @@ func (b *Bot) toolboxIdleVoicePeers(guild, channel, recipient string, memberKnow
 			}
 		}
 		if present {
-			return peers
+			return peers, dg.Locale(g.PreferredLocale)
 		}
-		return nil
+		return nil, ""
 	}
-	return nil
+	return nil, ""
 }

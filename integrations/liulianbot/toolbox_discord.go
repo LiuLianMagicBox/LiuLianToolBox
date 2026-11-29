@@ -96,19 +96,37 @@ func (b *Bot) initToolbox() error {
 	s.channels = b.toolboxChannels
 	s.edit = b.toolboxEdit
 	s.move = b.toolboxMove
-	s.deliverDM = func(ctx context.Context, owner, body, nonce string) error {
+	s.deliverDM = func(ctx context.Context, owner, body, nonce string, attachments []tbMailAttachment) (*dg.Message, error) {
 		ch, err := b.S.UserChannelCreate(owner, dg.WithContext(ctx))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		// Discord deduplicates a retried message with the same nonce in its retry window.
 		endpoint := dg.EndpointChannelMessages(ch.ID)
-		_, err = b.S.RequestWithBucketID("POST", endpoint, map[string]any{"content": body, "allowed_mentions": map[string]any{"parse": []string{}},
-			"nonce": nonce, "enforce_nonce": true}, endpoint, dg.WithContext(ctx))
-		return err
+		payload := map[string]any{"content": body, "allowed_mentions": map[string]any{"parse": []string{}}, "nonce": nonce, "enforce_nonce": true}
+		var raw []byte
+		if len(attachments) == 0 {
+			raw, err = b.S.RequestWithBucketID("POST", endpoint, payload, endpoint, dg.WithContext(ctx))
+		} else {
+			contentType, data, encodeErr := dg.MultipartBodyWithJSON(payload, tbMailDiscordFiles(attachments))
+			if encodeErr != nil {
+				return nil, encodeErr
+			}
+			raw, err = b.S.RequestRaw("POST", endpoint, contentType, data, endpoint, 0, dg.WithContext(ctx))
+		}
+		if err != nil {
+			return nil, err
+		}
+		var msg dg.Message
+		if json.Unmarshal(raw, &msg) != nil {
+			// Discord accepted the send, but did not give us a usable message reference.
+			return nil, nil
+		}
+		return &msg, nil
 	}
 	b.toolbox = s
 	b.S.AddHandler(b.toolboxVoiceStateUpdate)
+	b.S.AddHandler(b.toolboxMailboxReply)
 	return nil
 }
 
@@ -231,6 +249,9 @@ func (b *Bot) toolboxInteraction(i *dg.Interaction) {
 		return
 	}
 	data := i.ApplicationCommandData()
+	send := func(msg string) (*dg.Message, error) {
+		return b.S.InteractionResponseEdit(i, &dg.WebhookEdit{Content: &msg, AllowedMentions: &dg.MessageAllowedMentions{Parse: []dg.AllowedMentionType{}}}, dg.WithContext(b.ctx))
+	}
 	msg := tbT(i.Locale, "InvalidInput")
 	if len(data.Options) == 1 {
 		op := data.Options[0]
@@ -238,19 +259,84 @@ func (b *Bot) toolboxInteraction(i *dg.Interaction) {
 		for _, o := range op.Options {
 			args[o.Name] = fmt.Sprint(o.Value)
 		}
-		msg, err = b.toolbox.slash(b.ctx, i.Locale, u.ID, op.Name, args, data.ID)
+		if op.Name == "contact" {
+			report("ToolBox response", b.toolbox.deliverContact(i.Locale, u.ID, args["user"], data.ID, send))
+			return
+		}
+		msg, err = b.toolbox.slash(b.ctx, i.Locale, u.ID, op.Name, args)
 		if err != nil {
-			var e tbError
-			if errors.As(err, &e) {
-				msg = tbT(i.Locale, string(e))
-			} else {
-				report("ToolBox command", err)
-				msg = tbT(i.Locale, "Failed")
-			}
+			msg = tbSlashError(i.Locale, err)
 		}
 	}
-	_, err = b.S.InteractionResponseEdit(i, &dg.WebhookEdit{Content: &msg, AllowedMentions: &dg.MessageAllowedMentions{Parse: []dg.AllowedMentionType{}}}, dg.WithContext(b.ctx))
+	_, err = send(msg)
 	report("ToolBox response", err)
+}
+
+func tbSlashError(lang dg.Locale, err error) string {
+	var e tbError
+	if errors.As(err, &e) {
+		return tbT(lang, string(e))
+	}
+	report("ToolBox command", err)
+	return tbT(lang, "Failed")
+}
+
+type tbContactResponse struct {
+	body, owner string
+	mailbox     bool
+	epoch       tbIdleReplyEpoch
+}
+
+func (s *tbBridge) contactReply(lang dg.Locale, target, commandID string) (tbContactResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := tbSettings(s.configPath)
+	if err != nil {
+		return tbContactResponse{}, err
+	}
+	p := s.data.Users[target]
+	if p == nil || !c.Users[target].Idle || !s.isIdle(target, p.Idle) {
+		return tbContactResponse{body: tbT(lang, "NoAutoReply")}, nil
+	}
+	reply := tbContactResponse{body: p.Idle.Reply, owner: target, epoch: s.idleReplyEpoch()}
+	if _, err := p.mailboxDestination(c, target); err == nil {
+		reply.mailbox = true
+		mention := "<@" + target + ">"
+		reply.body += "\n" + tbT(lang, "MailEntry", "</toolbox message:"+commandID+">", mention) +
+			"\n" + tbT(lang, "MailContactReplyOffer", mention)
+	}
+	return reply, nil
+}
+
+// deliverContact records an actual idle response only after Discord acknowledges it.
+func (s *tbBridge) deliverContact(lang dg.Locale, recipient, target, commandID string, send func(string) (*dg.Message, error)) error {
+	reply, err := s.contactReply(lang, target, commandID)
+	if err != nil {
+		reply.body = tbSlashError(lang, err)
+	}
+	msg, err := send(reply.body)
+	if err == nil && reply.owner != "" {
+		s.rememberIdleDelivery(recipient, reply.owner, reply.mailbox, msg, reply.epoch, true)
+	}
+	return err
+}
+
+func (s *tbBridge) rememberIdleDelivery(recipient, owner string, mailbox bool, msg *dg.Message, epoch tbIdleReplyEpoch, deferred bool) {
+	var noticeID string
+	var sentAt time.Time
+	if msg != nil {
+		noticeID = msg.ID
+		if !deferred {
+			sentAt = msg.Timestamp
+		} else if msg.EditedTimestamp != nil {
+			// The creation timestamp of a deferred response belongs to its placeholder.
+			sentAt = *msg.EditedTimestamp
+		}
+	}
+	if sentAt.IsZero() {
+		sentAt = s.now()
+	}
+	s.rememberIdleReplyPrepared(recipient, owner, noticeID, mailbox, sentAt, epoch)
 }
 
 func (s *tbBridge) resolve(owner, name string) string {
@@ -269,7 +355,7 @@ func (s *tbBridge) resolve(owner, name string) string {
 	return ""
 }
 
-func (s *tbBridge) slash(ctx context.Context, lang dg.Locale, owner, command string, args map[string]string, commandID string) (string, error) {
+func (s *tbBridge) slash(ctx context.Context, lang dg.Locale, owner, command string, args map[string]string) (string, error) {
 	if command == "message" {
 		return s.submitMail(ctx, lang, owner, args["user"], args["text"])
 	}
@@ -304,22 +390,6 @@ func (s *tbBridge) slash(ctx context.Context, lang dg.Locale, owner, command str
 			return "", err
 		}
 		return tbT(lang, "AlarmScheduled", d.Name, "<t:"+strconv.FormatInt(due.Unix(), 10)+":F>"), nil
-	case "contact":
-		c, err := tbSettings(s.configPath)
-		if err != nil {
-			return "", err
-		}
-		target := args["user"]
-		g := c.Users[target]
-		p := s.data.Users[target]
-		if p == nil || !g.Idle || !s.isIdle(target, p.Idle) {
-			return tbT(lang, "NoAutoReply"), nil
-		}
-		msg := p.Idle.Reply
-		if _, err := p.mailboxDestination(c, target); err == nil {
-			msg += "\n" + tbT(lang, "MailEntry", "</toolbox message:"+commandID+">", "<@"+target+">")
-		}
-		return msg, nil
 	case "receipt":
 		r := s.data.Receipts[args["id"]]
 		if r == nil || !slices.Contains([]string{r.Sender, r.Owner}, owner) {
