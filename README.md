@@ -59,7 +59,7 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 
 **找不到外掛？** 在 Vencord → Plugins 把篩選設為 **All** 並清除標籤。在 Vencord 原始碼根目錄用 PowerShell 執行 `Select-String -Path .\dist\renderer.js -SimpleMatch 'LiuLianAutoShare.lastAttempt' -Quiet`。`False` 或檔案不存在表示這份桌面建置未包含外掛；`True` 表示已編譯，但不能證明目前開啟的 Discord 使用這份建置。請用同一資料夾的 `pnpm inject` 選取實際使用的 Discord（Stable、PTB 或 Canary），再從通知區完全退出並重開。Vesktop 及瀏覽器版不適用。
 
-在包含「**設定 Vencord 外掛**」按鈕的 ToolBox 建置中，可在「本機設定」選擇已安裝相依套件的 Vencord 原始碼資料夾。ToolBox 會複製內附外掛、執行建置並驗證桌面端和原生模組均包含外掛，再由你決定是否開啟 Vencord 安裝工具。此操作不會啟用自動分享，亦不會覆寫你修改過的外掛。`v0.4.5` 仍須按上述步驟手動建置。
+在包含「**設定 Vencord 外掛**」的 ToolBox 建置中，首次啟用自動分享並儲存時，或按此按鈕時，會詢問是否自動準備外掛。請先安裝 Git for Windows、Node 和 pnpm。同意後，ToolBox 會將官方 Vencord 原始碼複製到 `%LOCALAPPDATA%\LiuLianToolBox\Vencord`（已有則沿用），放入內附外掛，執行 `pnpm install --frozen-lockfile` 和 `pnpm build`。建置成功並確認包含外掛後，才會另外詢問是否立即執行 `pnpm inject`。選「否」會保留建置；稍後可在同一資料夾執行 `pnpm inject`。`v0.4.5` 仍須按上述步驟手動建置。
 
 攝影機會以 **Go Live** 分享影像，不會替你開啟語音通話的視訊或在直播中附加麥克風聲音。遇到 Discord 不提供可比對的攝影機識別碼、要求系統來源選擇器，或把選定視窗改成整個應用程式時，外掛會保留手動操作，不會改播其他來源。
 

@@ -110,6 +110,7 @@ internal sealed partial class MainForm
             var candidate = available.Find(s => s.Id == selected);
             var nextSource = candidate is { Id: { } sourceId } ? new ShareSource(sourceId, candidate.Name) :
                 previousSource?.Id == selected ? previousSource : null;
+            var offerVencordSetup = !settings.VencordAutoShare && autoShare.Checked;
             var shareChanged = previousSource?.Id != nextSource?.Id || settings.VencordAutoShare != autoShare.Checked;
             if (shareChanged) InvalidateVencordShare();
             settings.Source = nextSource;
@@ -122,6 +123,7 @@ internal sealed partial class MainForm
                 throw;
             }
             text = new(settings.Language); colors.Select(settings.Appearance); Report("Saved"); Render(); await Poll();
+            if (offerVencordSetup && !closing.IsCancellationRequested) await PrepareVencordPlugin();
         });
     }
 

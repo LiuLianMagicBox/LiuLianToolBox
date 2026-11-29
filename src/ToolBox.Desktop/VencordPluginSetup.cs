@@ -9,19 +9,53 @@ internal sealed partial class MainForm
     private async Task PrepareVencordPlugin()
     {
         if (preparingVencord) return;
-        using var picker = new FolderBrowserDialog { Description = text["VencordPick"], UseDescriptionForTitle = true, ShowNewFolderButton = false };
-        if (picker.ShowDialog(this) != DialogResult.OK) return;
-        var root = picker.SelectedPath;
-        if (!Confirm(text.Format("VencordBuildConsent", root))) return;
+        const string repository = "https://github.com/Vendicated/Vencord.git";
+        var parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiuLianToolBox");
+        var root = Path.Combine(parent, "Vencord");
+        if (!Confirm(text.Format("VencordBuildConsent", root, repository))) return;
         preparingVencord = true;
         try
         {
+            if (!Directory.Exists(root))
+            {
+                Directory.CreateDirectory(parent);
+                var clone = new ProcessStartInfo("git.exe") { WorkingDirectory = parent, UseShellExecute = false };
+                foreach (var arg in new[] { "clone", "--depth=1", "--", repository, "Vencord" })
+                    clone.ArgumentList.Add(arg);
+                try
+                {
+                    using var git = Process.Start(clone);
+                    if (git is null) throw new BotError("VencordCloneFailed");
+                    await git.WaitForExitAsync(closing.Token);
+                    if (git.ExitCode != 0) throw new BotError("VencordCloneFailed");
+                }
+                catch (System.ComponentModel.Win32Exception) { throw new BotError("VencordCloneFailed"); }
+            }
+            var origin = new ProcessStartInfo("git.exe")
+            {
+                WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
+                Arguments = "config --local --get remote.origin.url"
+            };
+            using (var check = Process.Start(origin))
+            {
+                if (check is null) throw new BotError("VencordCheckoutInvalid");
+                var url = await check.StandardOutput.ReadToEndAsync(closing.Token);
+                await check.WaitForExitAsync(closing.Token);
+                if (!Directory.Exists(Path.Combine(root, ".git")) || check.ExitCode != 0 || url.TrimEnd() != repository)
+                    throw new BotError("VencordCheckoutInvalid");
+            }
             await Task.Run(() => VencordPluginPackage.InstallSources(root));
             if (closing.IsCancellationRequested) return;
+            if (!await RunPnpm("install --frozen-lockfile")) throw new BotError("VencordInstallFailed");
             if (!await RunPnpm("build") || !await Task.Run(() => VencordPluginPackage.Bundled(root)))
                 throw new BotError("VencordBuildFailed");
             if (closing.IsCancellationRequested) return;
-            if (Confirm(text["VencordInjectConsent"]) && !await RunPnpm("inject")) throw new BotError("LaunchFailed");
+            if (!Confirm(text["VencordInjectConsent"]))
+            {
+                MessageBox.Show(this, text.Format("VencordInjectLater", root), text["VencordSetup"]);
+                return;
+            }
+            if (!await RunPnpm("inject")) throw new BotError("LaunchFailed");
             // The Vencord installer is interactive. Its exit code does not prove Discord is using this build.
             if (!closing.IsCancellationRequested) MessageBox.Show(this, text["VencordFinish"], text["VencordSetup"]);
         }
