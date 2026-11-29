@@ -4,7 +4,7 @@
 
 ## 建置與更新
 
-在包含 `9e21fc1` 的官方 LiuLianBot checkout 執行以下指令，檢查新執行檔包含的子指令。按原有部署方式更新及重啟正在運行的 Bot，讓它登入 Discord 及同步指令。[加入指令的提交](https://github.com/LiuLianMagicBox/LiuLianBot/commit/9e21fc13724c245ff05080d67d2a1f23dd9488b5) · [正式服務更新](https://github.com/LiuLianMagicBox/LiuLianBot/blob/master/deploy/systemd/README.md#upgrade-or-roll-back)
+在包含 ToolBox MySQL 支援的官方 LiuLianBot checkout 執行以下指令，檢查新執行檔包含的子指令。按原有部署方式更新及重啟 Bot，讓它登入 Discord 並同步指令。[正式服務更新](https://github.com/LiuLianMagicBox/LiuLianBot/blob/master/deploy/systemd/README.md#upgrade-or-roll-back)
 
 ```sh
 bash start.sh build
@@ -17,9 +17,10 @@ bash start.sh build
 
 ## 官方服務主機設定
 
-1. 標準 Bot 預設在 `127.0.0.1:48750` 提供桌面 API，裝置資料保存在 Bot 的 `discord-part/toolbox-state.json`。連結裝置、配對及鬧鐘可用預設設定。服務帳戶需要能在狀態檔所在目錄寫入。
-2. 如需自訂設定，在 Bot 主機建立 `discord-part/toolbox.json`，或以 `LIULIAN_TOOLBOX_CONFIG` 指向私人設定檔。相對的 `stateFile` 路徑會以設定檔所在目錄為準。首次加入設定檔或更改監聽埠後請重啟 Bot。[完整設定範例](config.example.json)
-3. 在 `users` 以 Discord 使用者 ID 分別授予 `idle` 和 `mailbox`。毋須填寫使用者的電郵地址；獲授權使用者自行在桌面「留言箱設定」輸入 `@liulian.dev` 地址，並到 [LiuLian 郵件服務](https://mail.ttvliulian.com/) 收取驗證碼。電郵和 DM 路線均須驗證，舊的管理員電郵設定不會自動遷移。Bot 在設定、聯絡及留言時重新讀取權限。
+1. 標準 Bot 預設在 `127.0.0.1:48750` 提供桌面 API。裝置、配對、鬧鐘、使用者設定、留言回條及閒置通知紀錄保存在 `toolbox_state`，沿用 Bot 的 `shared/database/config.json` 和 MySQL 連線。Hytron 使用 LiuLianBot 與 LiuLianWEB 共用的 MySQL 服務；不用新增資料庫帳戶或對外開放連接埠。
+2. 升級前先備份 MySQL 和舊狀態檔。首次啟動時，Bot 會建立資料表並匯入舊狀態；已有 MySQL 紀錄便不再讀寫舊檔。`stateFile` 只用作匯入，自訂相對路徑以設定檔所在目錄為準。請讓 Bot 帳戶能建立及讀寫資料表；資料庫不可用時不會回退至檔案。還原舊版前，須先處理切換後寫入 MySQL 的變更。
+3. 如需自訂監聽或權限，可建立 `discord-part/toolbox.json`，或以 `LIULIAN_TOOLBOX_CONFIG` 指向私人設定檔。首次加入設定檔或更改監聽埠後請重啟 Bot。[完整設定範例](config.example.json)
+4. 在 `users` 以 Discord 使用者 ID 分別授予 `idle` 和 `mailbox`。毋須填寫使用者的電郵地址；獲授權使用者自行在桌面「留言箱設定」輸入 `@liulian.dev` 地址，並到 [LiuLian 郵件服務](https://mail.ttvliulian.com/) 收取驗證碼。電郵和 DM 路線均須驗證，舊的管理員電郵設定不會自動遷移。Bot 在設定、聯絡及留言時重新讀取權限。
 
 桌面程式固定使用 `https://www.liulian.dev/toolbox/v1/`。官方反向代理將桌面請求轉送至 Bot 的 `/v1/`，保留 `Authorization` 標頭，並讓請求可等待至少 25 秒。使用者在桌面只需輸入官方 Discord Bot 發出的連結碼。用戶端約每兩秒同步，服務在十五秒未收到同步後會將該電腦視為離線。
 
@@ -46,4 +47,4 @@ python3 integrations/mailserver/forward_mail.py
 python3 integrations/liulianbot/build.py ../LiuLianBot --test --dotnet dotnet
 ```
 
-測試使用本機 Discord 回應、臨時 SMTP 服務及真正的 Go HTTP 處理流程。提供 `LIULIANBOT_TEST_MYSQL` 即可一併執行私人頻道擁有權轉移與權限撤銷測試。該變數使用 Go MySQL DSN 格式，須指向容許建立和刪除臨時 schema 的專用測試實例。未設定時只有這項資料庫測試會略過。
+測試使用本機 Discord 回應、臨時 SMTP 服務、真正的 Go HTTP 處理流程及 MySQL。執行 `--test` 前，將 `LIULIANBOT_TEST_MYSQL` 設為 Go MySQL DSN，指向容許建立和刪除臨時 schema 的專用測試實例（不要使用正式資料庫），例如 `test:password@tcp(127.0.0.1:3306)/`。

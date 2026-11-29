@@ -1,7 +1,6 @@
 package bot
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -37,7 +36,7 @@ func tbEpisodeNotice(t *testing.T, s *tbBridge, recipient, want string, authoriz
 
 func tbEpisodeRestart(t *testing.T, s *tbBridge, now *time.Time) *tbBridge {
 	t.Helper()
-	restart, err := newTB(s.configPath)
+	restart, err := newTB(s.configPath, s.stateDB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,17 +130,62 @@ func TestToolboxIdleEpisodePreferenceAndGrant(t *testing.T) {
 }
 
 func TestToolboxIdleEpisodePersistenceFailure(t *testing.T) {
-	s, token, _ := tbEpisodeFixture(t)
+	s, token, now := tbEpisodeFixture(t)
+	view, err := tbCall(s, "sync", token, tbRequest{Name: "Desk", IdleSeconds: 660})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := view.(tbSnapshot).ID
+	device, err := s.alarm("1", id, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alarm := device.Alarms[0].ID
 	tbEpisodeNotice(t, s, "2", "Back later", true)
-	statePath := s.statePath
-	s.statePath = filepath.Join(statePath, "blocked") // The existing state file cannot be a directory.
+	if _, err := s.stateDB.ExecContext(t.Context(), "RENAME TABLE toolbox_state TO toolbox_state_blocked"); err != nil {
+		t.Fatal(err)
+	}
 
-	// With storage unavailable, a steady idle sync still needs no disk access.
+	// With storage unavailable, a steady idle sync still needs no database access.
 	tbEpisodeCall(t, s, token, "sync", tbRequest{Name: "Desk", IdleSeconds: 660})
 	tbEpisodeNotice(t, s, "2", "", true)
 	tbEpisodeNotice(t, s, "3", "", true)
 
-	s.statePath = statePath
+	*now = now.Add(time.Second)
+	update := tbRequest{Name: "Renamed", Acks: []string{alarm}, Apps: []tbApp{{"new", "New app"}}}
+	if _, err := tbCall(s, "sync", token, update); err == nil {
+		t.Fatal("changed sync succeeded without storage")
+	}
+	if d := s.data.Devices[id]; d.Name != "Desk" || len(d.Alarms) != 1 || d.Alarms[0].ID != alarm {
+		t.Fatal("failed sync changed the name or acknowledged the alarm")
+	}
+	if live := s.live[id]; !live.Seen.Equal(now.Add(-time.Second)) || live.IdleSeconds != 660 || len(live.Apps) != 0 {
+		t.Fatal("failed sync published the new heartbeat")
+	}
+	if !s.data.IdleNotices["1"]["2"] {
+		t.Fatal("failed sync ended the idle episode")
+	}
+
+	if _, err := s.stateDB.ExecContext(t.Context(), "RENAME TABLE toolbox_state_blocked TO toolbox_state"); err != nil {
+		t.Fatal(err)
+	}
 	tbEpisodeNotice(t, s, "2", "", true)
 	tbEpisodeNotice(t, s, "3", "Back later", true)
+
+	revision := func() int64 {
+		t.Helper()
+		var n int64
+		if err := s.stateDB.QueryRowContext(t.Context(), "SELECT revision FROM toolbox_state WHERE id=1").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := revision()
+	tbEpisodeCall(t, s, token, "sync", update)
+	if got := revision(); got != before+1 {
+		t.Fatalf("combined sync used %d database writes, want 1", got-before)
+	}
+	if d := s.data.Devices[id]; d.Name != "Renamed" || len(d.Alarms) != 0 || len(s.data.IdleNotices["1"]) != 0 {
+		t.Fatal("successful sync did not apply all changes")
+	}
 }

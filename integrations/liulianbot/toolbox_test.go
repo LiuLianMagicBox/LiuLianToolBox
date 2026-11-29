@@ -21,13 +21,14 @@ import (
 
 func toolboxFixture(t *testing.T) *tbBridge {
 	t.Helper()
+	db, _ := testdb.New(t)
 	path := filepath.Join(t.TempDir(), "config.json")
-	config := tbConfig{Listen: "127.0.0.1:0", StateFile: "state.json", Users: map[string]tbGrant{
+	config := tbConfig{Listen: "127.0.0.1:0", Users: map[string]tbGrant{
 		"1": {Idle: true}, "2": {Idle: true, Mailbox: true}, "3": {Mailbox: true},
 	}}
 	config.SMTP.RelayInbox = "relay@example.invalid"
 	writeTBConfig(t, path, config)
-	s, err := newTB(path)
+	s, err := newTB(path, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,14 +116,17 @@ func TestToolboxPairingAndRevocation(t *testing.T) {
 	if _, err := tbCall(s, "sync", tb, tbRequest{Name: "B"}); err != tbError("Unauthorized") {
 		t.Fatal(err)
 	}
-	restart, err := newTB(s.configPath)
+	restart, err := newTB(s.configPath, s.stateDB)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(restart.data.Devices) != 1 || restart.data.Devices[a.ID].Peer != "" {
 		t.Fatal("pair/revocation did not survive restart")
 	}
-	raw, _ := os.ReadFile(s.statePath)
+	var raw []byte
+	if err := s.stateDB.QueryRowContext(t.Context(), "SELECT state FROM toolbox_state WHERE id=1").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
 	if bytes.Contains(raw, []byte(ta)) || bytes.Contains(raw, []byte(tb)) {
 		t.Fatal("plain device token persisted")
 	}
@@ -192,7 +196,7 @@ func TestToolboxIdleAndMailRelay(t *testing.T) {
 	s.now = func() time.Time { return now }
 	// The old admin-supplied address is present but must not confer trust.
 	if err := os.WriteFile(s.configPath, []byte(`{
-		"listen":"127.0.0.1:0", "stateFile":"state.json",
+		"listen":"127.0.0.1:0",
 		"users":{"2":{"idle":true,"mailbox":true,"email":"old@liulian.dev"}},
 		"smtp":{"relayInbox":"relay@example.invalid"}
 	}`), 0600); err != nil {
@@ -410,7 +414,7 @@ func TestToolboxMailboxVerification(t *testing.T) {
 	if m := view(s, requester, "Owner").Mailbox; m == nil || m.Enabled || m.Email != "" {
 		t.Fatal("unconfirmed address appeared in snapshot")
 	}
-	reloaded, err := newTB(s.configPath)
+	reloaded, err := newTB(s.configPath, s.stateDB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +442,7 @@ func TestToolboxMailboxVerification(t *testing.T) {
 	if err != nil || other.Peer == nil || other.Mailbox == nil || other.Mailbox.Email != "" || bytes.Contains(raw, []byte(addr)) {
 		t.Fatal("verified mailbox was exposed to another owner")
 	}
-	reloaded, err = newTB(s.configPath)
+	reloaded, err = newTB(s.configPath, s.stateDB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +580,7 @@ func TestToolboxPrivateChannelTransferAndPermissions(t *testing.T) {
 func TestToolboxSlashRegistrationAndLink(t *testing.T) {
 	s := toolboxFixture(t)
 	t.Setenv("LIULIAN_TOOLBOX_CONFIG", s.configPath)
-	b, f := setupBot(t, nil)
+	b, f := setupBot(t, s.stateDB)
 	defer b.cancel()
 	f.answer = func(c call) (int, string) {
 		if c.method == http.MethodPut {
@@ -603,7 +607,7 @@ func (f tbDiscordTransportFunc) RoundTrip(r *http.Request) (*http.Response, erro
 func TestToolboxDiscordDMIncludesAttachmentsAndNonce(t *testing.T) {
 	s := toolboxFixture(t)
 	t.Setenv("LIULIAN_TOOLBOX_CONFIG", s.configPath)
-	b, f := setupBot(t, nil)
+	b, f := setupBot(t, s.stateDB)
 	defer b.cancel()
 	attachments := []tbMailAttachment{
 		{Filename: "image.png", Data: []byte{0x89, 0x50, 0x4e, 0x47, 0x00}},
@@ -675,7 +679,7 @@ func TestToolboxContactRemembersOnlySentIdleResponses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := toolboxFixture(t)
 			t.Setenv("LIULIAN_TOOLBOX_CONFIG", s.configPath)
-			b, f := setupBot(t, nil)
+			b, f := setupBot(t, s.stateDB)
 			defer b.cancel()
 			s = b.toolbox
 			now := time.Date(2026, 1, 1, 0, 0, 2, 0, time.UTC)

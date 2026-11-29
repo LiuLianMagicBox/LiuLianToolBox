@@ -1,6 +1,9 @@
 package bot
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 type tbIdleStatus uint8
 
@@ -55,6 +58,8 @@ func (s *tbBridge) idlePreference(owner string) tbIdle {
 // Episode operations run under mu. Boundaries and reservations are persisted;
 // ordinary idle heartbeats only update the live state.
 func (s *tbBridge) endIdleEpisode(owner string) error {
+	// A known boundary invalidates live offers even if the saved reservation
+	// cannot be cleared yet.
 	s.invalidateIdleReplies(owner)
 	if len(s.data.IdleNotices[owner]) == 0 {
 		return nil
@@ -62,19 +67,49 @@ func (s *tbBridge) endIdleEpisode(owner string) error {
 	return s.change(func() { delete(s.data.IdleNotices, owner) })
 }
 
-func (s *tbBridge) syncIdleLive(d *tbDevice, live tbLive, grant tbGrant) error {
+func (s *tbBridge) syncDevice(d *tbDevice, in tbRequest, grant tbGrant) error {
 	reserved := len(s.data.IdleNotices[d.Owner]) != 0
 	pref := s.idlePreference(d.Owner)
-	if !reserved && (!pref.Enabled || pref.Reply == "") {
-		s.live[d.ID] = live
-		return nil
+	trackEpisode := reserved || (pref.Enabled && pref.Reply != "")
+	now := s.now()
+	before := tbIdleInactive
+	if trackEpisode {
+		before = s.idleStatus(d.Owner, pref, now)
 	}
-	before := s.idleStatus(d.Owner, pref, live.Seen)
-	s.live[d.ID] = live
-	after := s.idleStatus(d.Owner, pref, live.Seen)
-	end := !grant.Idle || before == tbIdleInactive || after != tbIdleActive
-	if end && (reserved || before == tbIdleActive || after == tbIdleActive) {
-		return s.endIdleEpisode(d.Owner)
+	previous, reported := s.live[d.ID]
+	s.live[d.ID] = tbLive{now, in.IdleSeconds, in.Apps}
+	end := false
+	if trackEpisode {
+		after := s.idleStatus(d.Owner, pref, now)
+		end = (!grant.Idle || before == tbIdleInactive || after != tbIdleActive) &&
+			(reserved || before == tbIdleActive || after == tbIdleActive)
+	}
+	acked := func(a tbAlarm) bool { return slices.Contains(in.Acks, a.ID) }
+	hasAcks := len(in.Acks) != 0 && slices.ContainsFunc(d.Alarms, acked)
+	if d.Name != in.Name || hasAcks || (end && reserved) {
+		err := s.change(func() {
+			d.Name = in.Name
+			if hasAcks {
+				d.Alarms = slices.DeleteFunc(d.Alarms, acked)
+			}
+			if end && reserved {
+				delete(s.data.IdleNotices, d.Owner)
+			}
+		})
+		if err != nil {
+			if reported {
+				s.live[d.ID] = previous
+			} else {
+				delete(s.live, d.ID)
+			}
+			if !grant.Idle {
+				s.invalidateIdleReplies(d.Owner)
+			}
+			return err
+		}
+	}
+	if end {
+		s.invalidateIdleReplies(d.Owner)
 	}
 	return nil
 }

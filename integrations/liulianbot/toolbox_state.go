@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -74,9 +75,14 @@ type tbData struct {
 	IdleNotices map[string]map[string]bool `json:",omitempty"`
 }
 
+func tbDefaultUser() tbUser {
+	return tbUser{Idle: tbIdle{Minutes: 10}, Mailbox: tbMailbox{Route: "dm"}}
+}
+
 func (d *tbData) user(id string) *tbUser {
 	if d.Users[id] == nil {
-		d.Users[id] = &tbUser{Idle: tbIdle{Minutes: 10}, Mailbox: tbMailbox{Route: "dm"}}
+		u := tbDefaultUser()
+		d.Users[id] = &u
 	}
 	return d.Users[id]
 }
@@ -121,7 +127,10 @@ type tbPrivate struct {
 type tbBridge struct {
 	mu                            sync.Mutex
 	data                          tbData
-	configPath, statePath, listen string
+	stateDB                       *sql.DB
+	stateSnapshot                 []byte
+	stateRevision                 int64
+	configPath, listen            string
 	live                          map[string]tbLive
 	links, invites                map[string]tbCode
 	mailCodes                     map[string]*tbMailboxChallenge
@@ -159,75 +168,26 @@ func tbSettings(path string) (tbConfig, error) {
 	return c, err
 }
 
-func newTB(path string) (*tbBridge, error) {
+func newTB(path string, db *sql.DB) (*tbBridge, error) {
 	c, err := tbSettings(path)
 	if err != nil {
 		return nil, err
 	}
 	host, _, err := net.SplitHostPort(c.Listen)
-	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() || c.StateFile == "" {
-		return nil, errors.New("ToolBox requires a loopback listen address and a state file")
+	if err != nil || !net.ParseIP(host).IsLoopback() {
+		return nil, errors.New("ToolBox requires a loopback listen address")
 	}
-	statePath := c.StateFile
-	if !filepath.IsAbs(statePath) {
-		statePath = filepath.Join(filepath.Dir(path), statePath)
+	legacyPath := c.StateFile
+	if legacyPath != "" && !filepath.IsAbs(legacyPath) {
+		legacyPath = filepath.Join(filepath.Dir(path), legacyPath)
 	}
-	s := &tbBridge{configPath: path, statePath: statePath, listen: c.Listen, now: time.Now,
-		data: tbData{Devices: map[string]*tbDevice{}, Users: map[string]*tbUser{}, Receipts: map[string]*tbReceipt{}},
+	s := &tbBridge{configPath: path, listen: c.Listen, stateDB: db, now: time.Now,
 		live: map[string]tbLive{}, links: map[string]tbCode{}, invites: map[string]tbCode{}, jobs: map[string]*tbWaiting{},
-		mailCodes: map[string]*tbMailboxChallenge{}}
-	raw, err := os.ReadFile(statePath)
-	if err == nil {
-		err = json.Unmarshal(raw, &s.data)
-	} else if errors.Is(err, os.ErrNotExist) {
-		err = nil
+		mailCodes: map[string]*tbMailboxChallenge{}, sendMail: tbSMTP}
+	if err := s.loadState(legacyPath, c.StateFile != ""); err != nil {
+		return nil, err
 	}
-	if err != nil || s.data.Devices == nil || s.data.Users == nil || s.data.Receipts == nil {
-		return nil, errors.New("cannot load ToolBox state")
-	}
-	s.sendMail = tbSMTP
 	return s, nil
-}
-
-// All mutations run under mu. Roll back the in-memory state on a disk failure.
-func (s *tbBridge) change(fn func()) error {
-	previous, err := json.Marshal(s.data)
-	if err != nil {
-		return err
-	}
-	fn()
-	err = s.persist()
-	if err != nil {
-		var old tbData
-		if json.Unmarshal(previous, &old) == nil {
-			s.data = old
-		}
-	}
-	return err
-}
-
-func (s *tbBridge) persist() error {
-	dir := filepath.Dir(s.statePath)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".toolbox-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(s.data)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), s.statePath)
-	}
-	return err
 }
 
 const tbFresh = 15 * time.Second
@@ -371,7 +331,11 @@ type tbSnapshot struct {
 }
 
 func (s *tbBridge) snapshot(d *tbDevice, grant tbGrant) tbSnapshot {
-	u := s.data.user(d.Owner)
+	u := s.data.Users[d.Owner]
+	if u == nil {
+		defaults := tbDefaultUser()
+		u = &defaults
+	}
 	out := tbSnapshot{ID: d.ID, Name: d.Name, OwnerID: d.Owner, Presenter: d.Presenter, DefaultDevice: u.DefaultDevice,
 		Devices: []tbSummary{}, Alarms: append([]tbAlarm{}, d.Alarms...), Launches: []tbLaunch{}}
 	if grant.Idle {

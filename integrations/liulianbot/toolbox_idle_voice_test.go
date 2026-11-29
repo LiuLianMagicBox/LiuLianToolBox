@@ -180,7 +180,7 @@ func TestToolboxIdleVoiceFailedDeliveryStillReservesTheEpisode(t *testing.T) {
 	cfg.Users["1"] = tbGrant{Idle: true, Mailbox: true}
 	writeTBConfig(t, s.configPath, cfg)
 	t.Setenv("LIULIAN_TOOLBOX_CONFIG", s.configPath)
-	b, f := setupBot(t, nil)
+	b, f := setupBot(t, s.stateDB)
 	defer b.cancel()
 	s = b.toolbox
 	const reply = "Away @everyone <@6>"

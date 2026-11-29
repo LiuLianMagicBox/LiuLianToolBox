@@ -30,6 +30,8 @@ def prepare(checkout, output):
             archive.extractall(output)
     pkg = output / "discord-part/internal/bot"
     if (pkg / "toolbox_discord.go").is_file():
+        if not (pkg / "toolbox_mysql.go").is_file():
+            raise SystemExit("This LiuLianBot commit uses file-backed ToolBox state; update the checkout to a MySQL-backed release.")
         return  # Current bot releases include their own registration, handlers and translations.
     for source in HERE.glob("toolbox*.go"):
         shutil.copyfile(source, pkg / source.name)
@@ -61,11 +63,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
     parser.add_argument("-o", "--output", type=Path, default=PROJECT / "artifacts/liulianbot-toolbox")
-    parser.add_argument("--test", action="store_true", help="run ToolBox integration tests with the race detector")
+    parser.add_argument("--test", action="store_true", help="run ToolBox integration tests with the race detector and LIULIANBOT_TEST_MYSQL")
     parser.add_argument("--dotnet", help="also exercise two .NET clients through the live test server")
     args = parser.parse_args()
     if args.dotnet and not args.test:
         parser.error("--dotnet needs --test")
+    if args.test and not os.environ.get("LIULIANBOT_TEST_MYSQL"):
+        parser.error("--test needs LIULIANBOT_TEST_MYSQL for the MySQL integration fixtures")
     with tempfile.TemporaryDirectory(prefix="liulianbot-toolbox-") as tmp:
         tree = Path(tmp)
         prepare(args.checkout.resolve(), tree)

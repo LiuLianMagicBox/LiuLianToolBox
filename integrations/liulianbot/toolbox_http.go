@@ -200,13 +200,7 @@ func (s *tbBridge) dispatch(r *http.Request, route string, in tbRequest) (any, e
 		if err != nil {
 			return nil, err
 		}
-		acked := func(a tbAlarm) bool { return slices.Contains(in.Acks, a.ID) }
-		if d.Name != in.Name || slices.ContainsFunc(d.Alarms, acked) {
-			if err := s.change(func() { d.Name = in.Name; d.Alarms = slices.DeleteFunc(d.Alarms, acked) }); err != nil {
-				return nil, err
-			}
-		}
-		if err := s.syncIdleLive(d, tbLive{s.now(), in.IdleSeconds, in.Apps}, c.Users[d.Owner]); err != nil {
+		if err := s.syncDevice(d, in, c.Users[d.Owner]); err != nil {
 			return nil, err
 		}
 		return s.snapshot(d, c.Users[d.Owner]), nil

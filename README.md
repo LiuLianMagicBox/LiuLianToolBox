@@ -102,4 +102,4 @@ python3 -m unittest discover -s integrations/mailserver -v
 python3 integrations/liulianbot/build.py ../LiuLianBot --test --dotnet dotnet
 ```
 
-最後一項會編譯真正的 Bot 擴充，啟動本機測試服務，以兩個 .NET 用戶端驗證配對、遠端啟動、鬧鐘派送及解除配對。MySQL 測試使用獨立測試資料庫，設定方法見擴充說明。[整合測試](integrations/liulianbot/README.md#整合測試)
+最後一項需要 `LIULIANBOT_TEST_MYSQL` 指向專用 MySQL 測試實例。它會編譯 Bot 擴充，啟動本機服務，以兩個 .NET 用戶端驗證配對、遠端啟動、鬧鐘派送及解除配對。[資料庫設定及整合測試](integrations/liulianbot/README.md#整合測試)

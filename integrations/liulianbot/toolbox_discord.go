@@ -88,7 +88,7 @@ func (b *Bot) initToolbox() error {
 	if path == "" {
 		return nil
 	}
-	s, err := newTB(path)
+	s, err := newTB(path, b.db.DB)
 	if err != nil {
 		return err
 	}
