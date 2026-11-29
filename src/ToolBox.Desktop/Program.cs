@@ -54,8 +54,8 @@ internal static class WindowsEnvironment
     private static extern int GetWindowText(nint handle, StringBuilder value, int length);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint handle, out int id);
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PointAtMonitor { public int X, Y; }
+    private delegate bool MonitorCallback(nint monitor, nint dc, nint bounds, nint data);
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc, nint bounds, MonitorCallback callback, nint data);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct MonitorInfo
@@ -69,20 +69,8 @@ internal static class WindowsEnvironment
 
     private static readonly int MonitorInfoSize = Marshal.SizeOf<MonitorInfo>();
 
-    [DllImport("user32.dll")]
-    private static extern nint MonitorFromPoint(PointAtMonitor point, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
-
-    private static string? ScreenHandle(Screen screen)
-    {
-        var bounds = screen.Bounds;
-        var monitor = MonitorFromPoint(new() { X = bounds.Left + bounds.Width / 2, Y = bounds.Top + bounds.Height / 2 }, 0);
-        if (monitor == 0) return null;
-        var info = new MonitorInfo { Size = MonitorInfoSize, DeviceName = "" };
-        return GetMonitorInfo(monitor, ref info) && string.Equals(info.DeviceName, screen.DeviceName, StringComparison.OrdinalIgnoreCase)
-            ? ((nuint)monitor).ToString(CultureInfo.InvariantCulture) : null;
-    }
 
     public static List<LocalShareSource> Sources(Catalog text, string? kind = null, string? selectedId = null,
         bool includeShareMetadata = false)
@@ -90,13 +78,16 @@ internal static class WindowsEnvironment
         var sources = new List<LocalShareSource>();
         if (kind is null or "screen")
         {
-            foreach (var screen in Screen.AllScreens)
+            if (!EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
             {
-                var id = "screen:" + screen.DeviceName;
-                if (selectedId is not null && id != selectedId) continue;
-                sources.Add(new(id, text.Format("Screen", screen.DeviceName), "screen", screen.DeviceName,
-                    includeShareMetadata ? ScreenHandle(screen) : null));
-            }
+                var info = new MonitorInfo { Size = MonitorInfoSize, DeviceName = "" };
+                if (!GetMonitorInfo(monitor, ref info) || string.IsNullOrEmpty(info.DeviceName)) return true;
+                var id = "screen:" + info.DeviceName;
+                if (selectedId is null || id == selectedId)
+                    sources.Add(new(id, text.Format("Screen", info.DeviceName), "screen", info.DeviceName,
+                        includeShareMetadata ? ((nuint)monitor).ToString(CultureInfo.InvariantCulture) : null));
+                return true;
+            }, 0)) sources.Clear();
         }
         if (kind == "screen") return sources;
 
@@ -104,15 +95,18 @@ internal static class WindowsEnvironment
         if (selectedId is not null && !nint.TryParse(selectedId.AsSpan(selectedId.LastIndexOf(':') + 1),
             NumberStyles.None, CultureInfo.InvariantCulture, out selectedHandle)) return sources;
         var title = new StringBuilder(256);
-        EnumWindows((handle, _) =>
+        var ownProcess = Environment.ProcessId;
+        var windowsStart = sources.Count;
+        if (!EnumWindows((handle, _) =>
         {
             if (selectedId is not null && !includeShareMetadata && selectedHandle != handle) return true;
             if (!IsWindowVisible(handle)) return true;
+            // Don't send cross-thread WM_GETTEXT messages to our own WinForms windows.
+            GetWindowThreadProcessId(handle, out var pid);
+            if (pid == ownProcess || pid <= 0) return true;
             title.EnsureCapacity(GetWindowTextLength(handle) + 2);
             var length = GetWindowText(handle, title, title.Capacity);
             if (length == 0) return true;
-            GetWindowThreadProcessId(handle, out var pid);
-            if (pid == Environment.ProcessId || pid <= 0) return true;
             string? id = null;
             if (selectedId is null || selectedHandle == handle)
             {
@@ -129,7 +123,7 @@ internal static class WindowsEnvironment
             sources.Add(new(id, id is null ? name : text.Format("Window", name), "window",
                 length < title.Capacity - 1 ? name : null));
             return true;
-        }, 0);
+        }, 0)) sources.RemoveRange(windowsStart, sources.Count - windowsStart);
         return sources;
     }
 }

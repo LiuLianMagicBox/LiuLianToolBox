@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Locales/*.json" WithCulture="false" />
+    <EmbeddedResource Include="../../integrations/vencord/liuLianAutoShare/*.ts" LogicalName="VencordPlugin.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="ToolBox.Tests" />
     <InternalsVisibleTo Include="LiuLianToolBox" />
   </ItemGroup>

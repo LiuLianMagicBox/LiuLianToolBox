@@ -34,3 +34,13 @@ export function sameRequest(a: Lease, b: Lease | null) {
         && a.channelId === b.channelId && a.kind === b.kind && a.sourceId === b.sourceId && a.label === b.label
         && a.screenHandle === b.screenHandle && a.cameraDevicePath === b.cameraDevicePath;
 }
+
+export function matchesRtcConnection(lease: Lease, connection: {
+    isConnected(): boolean;
+    getChannelId(): string | undefined;
+    getGuildId(): string | undefined;
+} | undefined): boolean {
+    return connection?.isConnected() === true
+        && connection.getChannelId() === lease.channelId
+        && connection.getGuildId() === lease.guildId;
+}

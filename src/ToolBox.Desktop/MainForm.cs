@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Media;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -22,7 +21,7 @@ internal sealed partial class MainForm : Form
     private BotClient? client;
     private Snapshot? state;
     private Guidance hints = new(null, null, false, false);
-    private LocalShareSource? liveSource;
+    private readonly ShareSourceRefresh shareSourceRefresh = new();
     private int shareRevision, shareChanges;
     private string page = "Home", lastKey = "NoActions", connectionKey = "NotLinked";
     private object?[] lastArgs = [];
@@ -302,6 +301,7 @@ internal sealed partial class MainForm : Form
     private void InvalidateVencordShare()
     {
         shareRevision++;
+        shareSourceRefresh.SetTarget(null);
         shareLease.Retract();
     }
 
@@ -309,34 +309,14 @@ internal sealed partial class MainForm : Form
     {
         var old = state;
         state = next;
-        if (next is null) shareLease.Retract();
+        var target = shareSyncStarted.HasValue ? ShareSourceRefresh.FindTarget(client, next, settings) : null;
+        if (shareSourceRefresh.SetTarget(target) || target is not { Automatic: true }) shareLease.Retract();
         UpdateVoiceFollowState();
         if (next?.Mailbox is { } mail) UpdateMailbox(mail);
         ConfigureIdle(next?.Idle);
-        var source = settings.Source;
-        var canShare = next?.Peer is { Online: true, SameAccount: false, Voice.Valid: true } peer &&
-            peer.Voice.SamePlace(next.Voice) && next.Presenter == next.Id;
-        liveSource = null;
-        List<LocalShareSource>? candidates = null;
-        var includeShareMetadata = settings.VencordAutoShare && shareSyncStarted.HasValue;
-        if (canShare && source is not null)
-        {
-            if (source.Id.StartsWith("camera:", StringComparison.Ordinal))
-            {
-                candidates = [];
-                Webcams.AppendTo(candidates, text, includeShareMetadata ? source.Id : null);
-            }
-            else candidates = WindowsEnvironment.Sources(text,
-                source.Id.StartsWith("screen:", StringComparison.Ordinal) ? "screen" : "window", source.Id, includeShareMetadata);
-            liveSource = candidates.Find(x => x.Id == source.Id);
-        }
-        if (next is not null && shareSyncStarted is { } started)
-            shareLease.Publish(next, settings, liveSource, candidates, started);
-        else if (liveSource is null)
-            shareLease.Retract();
-        hints = guide.Update(next, settings.Follow, source, liveSource is not null);
-        if (hints.NotifyJoin && !AutoFollowEnabled) Notify(text.Format("JoinHint", LocationText(hints.Join)), targetPage: "Home");
-        if (hints.NotifyShare) Notify(ShareText(), targetPage: "Home");
+        UpdateGuidance();
+        if (shareSyncStarted is { } started && shareSourceRefresh.TryBegin(started, out var scan))
+            _ = RefreshShareSource(scan, text);
         var newMenu = Catalog.Menu(next).ToArray();
         if (!newMenu.Contains(page)) { page = "Home"; Render(); return; }
         if (!Catalog.Menu(old).SequenceEqual(newMenu)) BuildNavigation();
@@ -351,9 +331,59 @@ internal sealed partial class MainForm : Form
             case "Bot": UpdateDefaultDevice(old, next); break;
         }
     }
+
+    private async Task RefreshShareSource(ShareSourceRefresh.Scan scan, Catalog catalog)
+    {
+        (LocalShareSource? Selected, List<LocalShareSource>? Candidates) result = default;
+        try
+        {
+            result = await Task.Run(() => DiscoverShareSource(scan.Target, catalog));
+        }
+        catch (Exception ex) when (Recoverable(ex) || ex is System.Runtime.InteropServices.ExternalException)
+        {
+            // An unavailable source or failed enumeration cannot prove a safe unattended share.
+        }
+
+        var actual = closing.IsCancellationRequested || voicePairingChanging || voicePairingAwaitingSync || shareChanges != 0
+            ? null : ShareSourceRefresh.FindTarget(client, state, settings);
+        if (!shareSourceRefresh.Complete(scan, actual, result.Selected)) return;
+
+        // Even if a matching heartbeat arrived during enumeration, use the one that authorized this scan.
+        // Publish also rejects a scan whose original heartbeat has already expired.
+        if (scan.Target.Automatic && state is { } snapshot)
+            shareLease.Publish(snapshot, settings, result.Selected, result.Candidates, scan.SyncStarted);
+        UpdateGuidance();
+        if (page == "Home") UpdateVoiceGuidance();
+    }
+
+    private static (LocalShareSource?, List<LocalShareSource>) DiscoverShareSource(ShareSourceRefresh.Target target, Catalog catalog)
+    {
+        var sourceId = target.SourceId;
+        List<LocalShareSource> candidates;
+        if (sourceId.StartsWith("camera:", StringComparison.Ordinal))
+        {
+            candidates = [];
+            Webcams.AppendTo(candidates, catalog, target.Automatic ? sourceId : null);
+        }
+        else
+            candidates = WindowsEnvironment.Sources(catalog,
+                sourceId.StartsWith("screen:", StringComparison.Ordinal) ? "screen" : "window", sourceId, target.Automatic);
+        return (candidates.Find(x => x.Id == sourceId), candidates);
+    }
+
+    private void UpdateGuidance()
+    {
+        var source = settings.Source;
+        // Until the first lookup finishes, don't tell an eligible presenter to reselect an untested source.
+        var awaitingSource = !shareSourceRefresh.HasResult && source is not null && ShareSourceRefresh.SharingPeer(state) is not null;
+        hints = guide.Update(awaitingSource ? null : state, settings.Follow, source, shareSourceRefresh.Source is not null);
+        if (hints.NotifyJoin && !AutoFollowEnabled) Notify(text.Format("JoinHint", LocationText(hints.Join)), targetPage: "Home");
+        if (hints.NotifyShare) Notify(ShareText(), targetPage: "Home");
+    }
+
     private string LocationText(Channel? channel) => channel is { Valid: true }
         ? text.Format("VoiceLocation", channel.GuildName ?? channel.GuildId, channel.ChannelName ?? channel.ChannelId) : text["NotInVoice"];
-    private string ShareText() => hints.Share == "GoLive" ? text.Format("GoLive", liveSource?.Name ?? settings.Source?.Name) : text["Reselect"];
+    private string ShareText() => hints.Share == "GoLive" ? text.Format("GoLive", shareSourceRefresh.Source?.Name ?? settings.Source?.Name) : text["Reselect"];
     private void Notify(string message, string? targetPage = null)
     {
         balloonPage = targetPage;

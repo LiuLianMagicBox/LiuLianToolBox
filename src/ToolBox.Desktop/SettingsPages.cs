@@ -100,6 +100,7 @@ internal sealed partial class MainForm
         ButtonFor(Actions(sharing), "Refresh", Glyph.Refresh, () => { LoadSources(Selected(sources)); return Task.CompletedTask; });
         var autoShare = Check(sharing, "VencordAutoShare", settings.VencordAutoShare);
         Note(sharing, text["VencordAutoShareHelp"]);
+        ButtonFor(Actions(sharing), "VencordSetup", Glyph.Plus, PrepareVencordPlugin);
         SaveAction(async () =>
         {
             if (string.IsNullOrWhiteSpace(name.Text)) { name.Focus(); throw new BotError("InvalidInput"); }
@@ -203,7 +204,9 @@ internal sealed partial class MainForm
                 if (optedPeer is not null) settings.AutoFollowPeerId = oldConsent;
                 Report(Error(ex));
             }
-            SetState(state);
+            UpdateVoiceFollowState();
+            UpdateGuidance();
+            RefreshVoiceFollowControls();
         }
         follow.CheckedChanged += (_, _) =>
         {

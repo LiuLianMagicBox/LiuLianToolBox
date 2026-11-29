@@ -5,7 +5,7 @@ import {
     PermissionsBits, RTCConnectionStore, SelectedChannelStore, UserStore, VoiceStateStore
 } from "@webpack/common";
 
-import type { Lease } from "./lease";
+import { type Lease, matchesRtcConnection } from "./lease";
 
 const guardName = "liuLianGuardNativeGoLive";
 const declined = "LiuLianAutoShare declined launch";
@@ -113,8 +113,10 @@ function windowIdentity(lease: Lease) {
     const id = `window:${match[3]}`;
     // ToolBox revalidates the process start time in the lease; Discord independently resolves
     // the source's current owner PID from the HWND before we hand it back to Go Live.
+    // Discord also exports a facade with getPidFromDesktopSource. Match the underlying
+    // native adapter, not both objects, before enforcing an unambiguous lookup.
     const native = unique([...new Set(findAll(m => typeof m?.getPidFromDesktopSource === "function"
-        && typeof m?.getAudioPid === "function" && typeof m?.getDiscordIsElevated === "function"))],
+        && typeof m?.getDiscordUtils === "function"))],
     "Discord cannot verify the capture window's process");
     return {
         ids: [id, `${id}:0`, `${id}:1`],
@@ -124,18 +126,22 @@ function windowIdentity(lease: Lease) {
     };
 }
 
+export function getConnectedVoiceState(lease: Lease) {
+    if (UserStore?.getCurrentUser()?.id !== lease.userId
+        || SelectedChannelStore?.getVoiceChannelId() !== lease.channelId
+        || !matchesRtcConnection(lease, RTCConnectionStore)) return;
+
+    const voice = VoiceStateStore?.getVoiceStateForChannel(lease.channelId, lease.userId);
+    if (voice?.userId === lease.userId && voice.channelId === lease.channelId) return voice;
+}
+
 function assertContext(lease: Lease) {
     const channel = ChannelStore?.getChannel(lease.channelId);
-    if (!channel?.isGuildVoice() || channel.getGuildId() !== lease.guildId
-        || UserStore?.getCurrentUser()?.id !== lease.userId
-        || SelectedChannelStore?.getVoiceChannelId() !== lease.channelId
-        || RTCConnectionStore?.getChannelId() !== lease.channelId || RTCConnectionStore.getGuildId() !== lease.guildId
-        || !RTCConnectionStore.isConnected()) {
+    const voice = getConnectedVoiceState(lease);
+    if (!channel?.isGuildVoice() || channel.getGuildId() !== lease.guildId || !voice) {
         throw new Error("Discord is not connected to the requested voice channel as the paired user");
     }
-    const voice = VoiceStateStore?.getVoiceStateForChannel(lease.channelId, lease.userId);
-    if (!voice || voice.userId !== lease.userId || voice.channelId !== lease.channelId
-        || typeof PermissionsBits.STREAM !== "bigint" || !PermissionStore?.can(PermissionsBits.STREAM, channel)) {
+    if (typeof PermissionsBits.STREAM !== "bigint" || !PermissionStore?.can(PermissionsBits.STREAM, channel)) {
         throw new Error("Discord does not allow Go Live in the requested voice channel");
     }
     if (!ApplicationStreamingStore || !MediaEngineStore) throw new Error("Discord Go Live state is unavailable");
