@@ -53,13 +53,13 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 
 只在**負責分享的電腦**安裝。需要 ToolBox `v0.4.5` 或以上版本及從原始碼建置的 Vencord；ToolBox 安裝程式不會安裝此外掛。這不是 Discord 官方 RPC 功能。
 
-1. 依照 [Vencord 自訂外掛安裝說明](https://docs.vencord.dev/installing/custom-plugins/)準備 Vencord 原始碼，把本專案的 [`integrations/vencord/liuLianAutoShare`](integrations/vencord/liuLianAutoShare) 資料夾複製到 Vencord，命名為 `src/userplugins/liuLianAutoShare.discordDesktop`。在 Vencord 根目錄執行 `pnpm build`；首次使用原始碼版時，依其安裝指引執行 `pnpm inject`。
+1. **`v0.4.6` 或以上：** 先安裝 Git for Windows、Node 和 pnpm，在「本機設定」按「設定 Vencord 外掛」，或首次啟用自動分享並儲存。確認後，ToolBox 會下載或沿用 `%LOCALAPPDATA%\LiuLianToolBox\Vencord`、放入外掛、安裝依賴並建置。驗證成功後才會另外詢問是否執行 `pnpm inject`；選「否」會保留建置，稍後可在同一資料夾執行此指令。
 2. 完全退出並重開 Discord，在「設定 → Vencord → Plugins」啟用 **LiuLianAutoShare**，依提示重新啟動 Discord。然後在 ToolBox 的「本機設定」選取分享來源、啟用 Vencord 自動分享並儲存；在「遠端電腦設定」指定這部電腦負責分享。
 3. 兩個帳戶進入同一個伺服器語音頻道時，外掛才會嘗試以指定帳戶及來源開播。請先在私人測試頻道確認對方看到正確畫面。外掛無法辨認來源時，請使用原有的手動分享提示。要結束已開始的直播，請在 Discord 按「停止直播」；關閉 ToolBox 的自動分享可阻止日後自動開播。
 
 **找不到外掛？** 在 Vencord → Plugins 把篩選設為 **All** 並清除標籤。在 Vencord 原始碼根目錄用 PowerShell 執行 `Select-String -Path .\dist\renderer.js -SimpleMatch 'LiuLianAutoShare.lastAttempt' -Quiet`。`False` 或檔案不存在表示這份桌面建置未包含外掛；`True` 表示已編譯，但不能證明目前開啟的 Discord 使用這份建置。請用同一資料夾的 `pnpm inject` 選取實際使用的 Discord（Stable、PTB 或 Canary），再從通知區完全退出並重開。Vesktop 及瀏覽器版不適用。
 
-在包含「**設定 Vencord 外掛**」的 ToolBox 建置中，首次啟用自動分享並儲存時，或按此按鈕時，會詢問是否自動準備外掛。請先安裝 Git for Windows、Node 和 pnpm。同意後，ToolBox 會將官方 Vencord 原始碼複製到 `%LOCALAPPDATA%\LiuLianToolBox\Vencord`（已有則沿用），放入內附外掛，執行 `pnpm install --frozen-lockfile` 和 `pnpm build`。建置成功並確認包含外掛後，才會另外詢問是否立即執行 `pnpm inject`。選「否」會保留建置；稍後可在同一資料夾執行 `pnpm inject`。`v0.4.5` 仍須按上述步驟手動建置。
+**`v0.4.5` 手動安裝：** 依照 [Vencord 自訂外掛安裝說明](https://docs.vencord.dev/installing/custom-plugins/)準備原始碼，把 [`integrations/vencord/liuLianAutoShare`](integrations/vencord/liuLianAutoShare) 複製到 `src/userplugins/liuLianAutoShare.discordDesktop`，再於 Vencord 根目錄執行 `pnpm build` 和 `pnpm inject`。
 
 攝影機會以 **Go Live** 分享影像，不會替你開啟語音通話的視訊或在直播中附加麥克風聲音。遇到 Discord 不提供可比對的攝影機識別碼、要求系統來源選擇器，或把選定視窗改成整個應用程式時，外掛會保留手動操作，不會改播其他來源。
 
