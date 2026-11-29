@@ -49,6 +49,18 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 
 由舊版升級時，已連到同一官方網址的電腦會保留授權。曾使用其他網址或缺少服務記錄的電腦，需要向官方 Bot 重新取碼。舊服務的憑證、待響鬧鐘及動作記錄會從本機清除，裝置名稱、語言、外觀、應用程式清單和語音分享偏好會保留。
 
+### 透過 Vencord 自動開始 Go Live（Windows）
+
+只在**負責分享的電腦**安裝。需要包含此整合的 ToolBox 建置（`v0.4.4` 只有提示）及從原始碼建置的 Vencord；這不是 Discord 官方 RPC 功能。
+
+1. 依照 [Vencord 自訂外掛安裝說明](https://docs.vencord.dev/installing/custom-plugins/)準備 Vencord 原始碼，把本專案的 [`integrations/vencord/liuLianAutoShare`](integrations/vencord/liuLianAutoShare) 資料夾複製到 Vencord，命名為 `src/userplugins/liuLianAutoShare.discordDesktop`。在 Vencord 根目錄執行 `pnpm build`；首次使用原始碼版時，依其安裝指引執行 `pnpm inject`。
+2. 完全退出並重開 Discord，在「設定 → Vencord → Plugins」啟用 **LiuLianAutoShare**，依提示重新啟動 Discord。然後在 ToolBox 的「本機設定」選取分享來源、啟用 Vencord 自動分享並儲存；在「遠端電腦設定」指定這部電腦負責分享。
+3. 兩個帳戶進入同一個伺服器語音頻道時，外掛才會嘗試以指定帳戶及來源開播。請先在私人測試頻道確認對方看到正確畫面。外掛無法辨認來源時，請使用原有的手動分享提示。要結束已開始的直播，請在 Discord 按「停止直播」；關閉 ToolBox 的自動分享可阻止日後自動開播。
+
+攝影機會以 **Go Live** 分享影像，不會替你開啟語音通話的視訊或在直播中附加麥克風聲音。遇到 Discord 不提供可比對的攝影機識別碼、要求系統來源選擇器，或把選定視窗改成整個應用程式時，外掛會保留手動操作，不會改播其他來源。
+
+兩個程式須以同一 Windows 使用者執行。ToolBox 透過 `%LOCALAPPDATA%\LiuLianToolBox\vencord-share.json` 提供短暫有效的本機請求，不需要開放連接埠或提供 Discord token。Discord 介面更新可能需要同步更新外掛；一般 Discord 用戶可繼續使用原有的手動提示。
+
 ## LiuLianBot 功能
 
 | 功能 | 用法 |

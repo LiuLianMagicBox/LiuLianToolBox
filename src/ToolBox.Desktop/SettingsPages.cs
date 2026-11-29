@@ -84,26 +84,43 @@ internal sealed partial class MainForm
 
         var sharing = Card("Source", Glyph.Share);
         var sources = Combo(sharing, "Source", false);
-        List<ShareSource> available = [];
+        List<LocalShareSource> available = [];
         void LoadSources(string? id)
         {
             available = WindowsEnvironment.Sources(text);
             Webcams.AppendTo(available, text);
             var choices = new List<Choice> { new("", text["ChooseSource"]) };
-            choices.AddRange(available.Select(s => new Choice(s.Id, s.Name)));
+            foreach (var candidate in available)
+                if (candidate.Id is { } sourceId) choices.Add(new(sourceId, candidate.Name));
             if (settings.Source is { } saved && !available.Exists(s => s.Id == saved.Id))
                 choices.Add(new(saved.Id, text.Format("UnavailableSource", saved.Name)));
             Choices(sources, choices, id);
         }
         LoadSources(settings.Source?.Id);
         ButtonFor(Actions(sharing), "Refresh", Glyph.Refresh, () => { LoadSources(Selected(sources)); return Task.CompletedTask; });
+        var autoShare = Check(sharing, "VencordAutoShare", settings.VencordAutoShare);
+        Note(sharing, text["VencordAutoShareHelp"]);
         SaveAction(async () =>
         {
             if (string.IsNullOrWhiteSpace(name.Text)) { name.Focus(); throw new BotError("InvalidInput"); }
             settings.Name = name.Text.Trim(); settings.Language = Selected(language); settings.Appearance = Selected(appearance);
             var selected = Selected(sources);
-            settings.Source = available.Find(s => s.Id == selected) ?? (settings.Source?.Id == selected ? settings.Source : null);
-            Save(); text = new(settings.Language); colors.Select(settings.Appearance); Report("Saved"); Render(); await Poll();
+            var previousSource = settings.Source;
+            var candidate = available.Find(s => s.Id == selected);
+            var nextSource = candidate is { Id: { } sourceId } ? new ShareSource(sourceId, candidate.Name) :
+                previousSource?.Id == selected ? previousSource : null;
+            var shareChanged = previousSource?.Id != nextSource?.Id || settings.VencordAutoShare != autoShare.Checked;
+            if (shareChanged) InvalidateVencordShare();
+            settings.Source = nextSource;
+            settings.VencordAutoShare = autoShare.Checked;
+            try { Save(); }
+            catch
+            {
+                settings.Source = previousSource;
+                if (shareChanged) autoShare.Checked = settings.VencordAutoShare = false;
+                throw;
+            }
+            text = new(settings.Language); colors.Select(settings.Appearance); Report("Saved"); Render(); await Poll();
         });
     }
 

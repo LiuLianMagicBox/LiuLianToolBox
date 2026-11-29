@@ -21,7 +21,7 @@ internal static class Webcams
     }
 
     // Read device metadata only; never open a camera or reserve it against Discord.
-    public static void AppendTo(List<ShareSource> sources, Catalog text)
+    public static void AppendTo(List<LocalShareSource> sources, Catalog text, string? selectedId = null)
     {
         try
         {
@@ -44,7 +44,11 @@ internal static class Webcams
                             {
                                 ((IPropertyBag)bag).Read("FriendlyName", out var value, 0);
                                 if (value is string name && name.Length != 0)
-                                    sources.Add(new("camera:" + id, text.Format("Webcam", name)));
+                                {
+                                    var sourceId = "camera:" + id;
+                                    var path = sourceId == selectedId ? DevicePath((IPropertyBag)bag) : null;
+                                    sources.Add(new(sourceId, text.Format("Webcam", name), "camera", name, CameraDevicePath: path));
+                                }
                             }
                             finally { Marshal.ReleaseComObject(bag); }
                         }
@@ -57,5 +61,15 @@ internal static class Webcams
             finally { Marshal.ReleaseComObject(system); }
         }
         catch (Exception e) when (e is COMException or UnauthorizedAccessException) { }
+    }
+
+    private static string? DevicePath(IPropertyBag bag)
+    {
+        try
+        {
+            bag.Read("DevicePath", out var path, 0);
+            return path is string value && !string.IsNullOrWhiteSpace(value) ? value : null;
+        }
+        catch (Exception e) when (e is COMException or UnauthorizedAccessException) { return null; }
     }
 }

@@ -18,6 +18,8 @@
   "Webcam": "摄像头 · {0}",
   "Screen": "屏幕 {0}",
   "Window": "窗口 · {0}",
+  "VencordAutoShare": "通过 Vencord 自动开始直播",
+  "VencordAutoShareHelp": "需要安装可选的 LiuLian ToolBox Vencord 插件。当本机被指定为分享者且两个已配对的账号处于同一个语音频道时，插件可以直接分享选定的来源，无需再次确认。你仍可手动开始分享。",
   "Refresh": "刷新",
   "Save": "保存",
   "Saved": "已保存。",

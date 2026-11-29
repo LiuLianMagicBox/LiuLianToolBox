@@ -18,6 +18,8 @@
   "Webcam": "Webcam · {0}",
   "Screen": "Screen {0}",
   "Window": "Window · {0}",
+  "VencordAutoShare": "Automatically go live with Vencord",
+  "VencordAutoShareHelp": "Requires the optional LiuLian ToolBox Vencord plugin. When this PC is the presenter and both paired accounts are in the same voice channel, the plugin can start sharing the selected source without asking. You can still start sharing manually.",
   "Refresh": "Refresh",
   "Save": "Save",
   "Saved": "Saved.",

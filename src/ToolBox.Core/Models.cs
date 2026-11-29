@@ -12,8 +12,9 @@ public sealed record Channel(string GuildId, string ChannelId)
     public string? ChannelName { get; init; }
     public bool SamePlace(Channel? other) => other is not null && GuildId == other.GuildId && ChannelId == other.ChannelId;
     public bool Valid => IsSnowflake(GuildId) && IsSnowflake(ChannelId);
-    private static bool IsSnowflake(string value) => ulong.TryParse(value,
-        System.Globalization.NumberStyles.None, null, out var id) && id > 0 && value == id.ToString();
+    internal static bool IsSnowflake(string? value) => ulong.TryParse(value,
+        System.Globalization.NumberStyles.None, null, out var id) && id > 0 &&
+        value == id.ToString(System.Globalization.CultureInfo.InvariantCulture);
     public Uri Link => ChannelLink("https://discord.com");
     public Uri DesktopLink => ChannelLink("discord://-");
     private Uri ChannelLink(string origin) => Valid ? new($"{origin}/channels/{GuildId}/{ChannelId}") :
@@ -98,6 +99,7 @@ public sealed class Settings
     [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     internal string? AutoFollowPeerId { get; set; }
     public ShareSource? Source { get; set; }
+    public bool VencordAutoShare { get; set; }
     public List<LocalApp> Apps { get; set; } = [];
     // Older clients stored the issuer of their device credential under "endpoint".
     [JsonInclude, JsonPropertyName("endpoint"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -113,6 +115,7 @@ public sealed class Settings
         DeviceId = id;
         ProtectedToken = protectedToken;
         AutoFollowPeerId = null;
+        VencordAutoShare = false;
     }
 
     public void ForgetDevice()
@@ -121,6 +124,7 @@ public sealed class Settings
         DeviceId = "";
         ProtectedToken = "";
         AutoFollowPeerId = null;
+        VencordAutoShare = false;
         Results.Clear();
         Alarms.Clear();
     }

@@ -67,6 +67,7 @@ internal sealed partial class MainForm
         if (voicePairingChanging) return;
         voicePairingChanging = true;
         voicePairingAwaitingSync = true;
+        InvalidateVencordShare();
         UpdateVoiceFollowState();
         RefreshVoiceFollowControls();
         try { await request(); }

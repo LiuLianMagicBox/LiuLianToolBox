@@ -18,6 +18,8 @@
   "Webcam": "網路攝影機 · {0}",
   "Screen": "螢幕 {0}",
   "Window": "視窗 · {0}",
+  "VencordAutoShare": "透過 Vencord 自動開始直播",
+  "VencordAutoShareHelp": "需要安裝選用的 LiuLian ToolBox Vencord 外掛程式。當本機被指定為分享者，且兩個已配對的帳號位於同一個語音頻道時，外掛程式可直接分享已選取的來源，無須再次確認。你仍可手動開始分享。",
   "Refresh": "重新整理",
   "Save": "儲存",
   "Saved": "已儲存。",

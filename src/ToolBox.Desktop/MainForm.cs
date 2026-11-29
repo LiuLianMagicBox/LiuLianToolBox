@@ -11,6 +11,7 @@ internal sealed partial class MainForm : Form
     private readonly Font desktopFont;
     private readonly Icon appIcon = new(typeof(MainForm), "Assets.ToolBox.ico");
     private readonly Settings settings;
+    private readonly VencordShareLease shareLease;
     private readonly DeviceActions actions;
     private readonly VoiceGuide guide = new();
     private readonly CancellationTokenSource closing = new();
@@ -21,7 +22,8 @@ internal sealed partial class MainForm : Form
     private BotClient? client;
     private Snapshot? state;
     private Guidance hints = new(null, null, false, false);
-    private ShareSource? liveSource;
+    private LocalShareSource? liveSource;
+    private int shareRevision, shareChanges;
     private string page = "Home", lastKey = "NoActions", connectionKey = "NotLinked";
     private object?[] lastArgs = [];
     private string[] alarmAcks = [];
@@ -34,9 +36,10 @@ internal sealed partial class MainForm : Form
     private IdleNotice? idleNotice;
     private int idleMinutes;
 
-    public MainForm(SettingsStore store, Settings settings, EventWaitHandle openWindow)
+    public MainForm(SettingsStore store, Settings settings, VencordShareLease shareLease, EventWaitHandle openWindow)
     {
         this.store = store; this.settings = settings;
+        this.shareLease = shareLease;
         text = new(settings.Language);
         actions = new(settings, Save, DeviceActions.OpenProgram);
         autoVoice = new(discordVoice.AuthorizeAsync, discordVoice.JoinAsync);
@@ -137,6 +140,7 @@ internal sealed partial class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         timer.Stop(); timer.Dispose(); closing.Cancel(); client?.Dispose();
+        shareLease.Retract();
         autoVoice.Observe(null, null, Environment.TickCount64);
         discordVoice.Dispose();
         ConfigureIdle(null);
@@ -158,6 +162,7 @@ internal sealed partial class MainForm : Form
         if (closing.IsCancellationRequested) return;
         try
         {
+            shareLease.Expire();
             if (idleSession is { } session)
             {
                 var previous = session.Phase;
@@ -181,6 +186,8 @@ internal sealed partial class MainForm : Form
         polling = true;
         var mailboxAtStart = mailboxRevision;
         var voicePairingAtStart = voicePairingRevision;
+        var shareAtStart = shareRevision;
+        var syncStarted = shareLease.Timestamp();
         try
         {
             using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
@@ -197,7 +204,7 @@ internal sealed partial class MainForm : Form
             if (!voicePairingChanging) voicePairingAwaitingSync = false;
             var forgetAutoFollow = !voicePairingChanging && settings.AutoFollowPeerId is { } optedPeer && snapshot.Peer?.Id != optedPeer;
             if (forgetAutoFollow) settings.AutoFollowPeerId = null;
-            SetState(snapshot);
+            SetState(snapshot, !voicePairingChanging && shareChanges == 0 && shareAtStart == shareRevision ? syncStarted : null);
             if (forgetAutoFollow)
             {
                 try { Save(); }
@@ -292,10 +299,17 @@ internal sealed partial class MainForm : Form
         }
     }
 
-    private void SetState(Snapshot? next)
+    private void InvalidateVencordShare()
+    {
+        shareRevision++;
+        shareLease.Retract();
+    }
+
+    private void SetState(Snapshot? next, long? shareSyncStarted = null)
     {
         var old = state;
         state = next;
+        if (next is null) shareLease.Retract();
         UpdateVoiceFollowState();
         if (next?.Mailbox is { } mail) UpdateMailbox(mail);
         ConfigureIdle(next?.Idle);
@@ -303,17 +317,23 @@ internal sealed partial class MainForm : Form
         var canShare = next?.Peer is { Online: true, SameAccount: false, Voice.Valid: true } peer &&
             peer.Voice.SamePlace(next.Voice) && next.Presenter == next.Id;
         liveSource = null;
+        List<LocalShareSource>? candidates = null;
+        var includeShareMetadata = settings.VencordAutoShare && shareSyncStarted.HasValue;
         if (canShare && source is not null)
         {
-            List<ShareSource> candidates;
             if (source.Id.StartsWith("camera:", StringComparison.Ordinal))
             {
                 candidates = [];
-                Webcams.AppendTo(candidates, text);
+                Webcams.AppendTo(candidates, text, includeShareMetadata ? source.Id : null);
             }
-            else candidates = WindowsEnvironment.Sources(text);
+            else candidates = WindowsEnvironment.Sources(text,
+                source.Id.StartsWith("screen:", StringComparison.Ordinal) ? "screen" : "window", source.Id, includeShareMetadata);
             liveSource = candidates.Find(x => x.Id == source.Id);
         }
+        if (next is not null && shareSyncStarted is { } started)
+            shareLease.Publish(next, settings, liveSource, candidates, started);
+        else if (liveSource is null)
+            shareLease.Retract();
         hints = guide.Update(next, settings.Follow, source, liveSource is not null);
         if (hints.NotifyJoin && !AutoFollowEnabled) Notify(text.Format("JoinHint", LocationText(hints.Join)), targetPage: "Home");
         if (hints.NotifyShare) Notify(ShareText(), targetPage: "Home");
@@ -366,10 +386,24 @@ internal sealed partial class MainForm : Form
     private async Task Change(string route, object body)
     {
         if (client is null) throw new BotError("NotLinked");
+        var changesShare = route is "pair/share" or "voice/join";
+        if (changesShare)
+        {
+            shareChanges++;
+            InvalidateVencordShare();
+        }
         Reply reply;
         try { reply = await client.Post<Reply>(route, body, closing.Token); }
         catch (Exception ex) when (route == "launch" && ex is HttpRequestException or OperationCanceledException)
         { throw new BotError("Uncertain"); }
+        finally
+        {
+            if (changesShare)
+            {
+                shareChanges--;
+                shareRevision++;
+            }
+        }
         Report(reply.Code);
         await Poll();
     }
