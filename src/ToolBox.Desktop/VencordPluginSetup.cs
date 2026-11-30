@@ -14,12 +14,34 @@ internal sealed partial class MainForm
         var root = Path.Combine(parent, "Vencord");
         if (!Confirm(text.Format("VencordBuildConsent", root, repository))) return;
         preparingVencord = true;
+        VencordTools tools;
         try
         {
+            tools = DetectTools();
+            var missing = tools.MissingPackages().ToArray();
+            if (missing.Length != 0)
+            {
+                if (!Confirm(text.Format("VencordToolsConsent", string.Join(", ", missing)))) return;
+                var winget = VencordTools.Find(tools.SearchPath, "winget.exe") ?? throw new BotError("VencordWingetMissing");
+                foreach (var package in missing)
+                {
+                    closing.Token.ThrowIfCancellationRequested();
+                    var install = new ProcessStartInfo(winget) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
+                    foreach (var arg in new[] { "install", "--id", package, "--exact", "--source", "winget",
+                        "--no-upgrade", "--accept-package-agreements", "--accept-source-agreements" })
+                        install.ArgumentList.Add(arg);
+                    using var installer = Process.Start(install);
+                    if (installer is null) throw new BotError("VencordToolsFailed");
+                    await installer.WaitForExitAsync(closing.Token);
+                    if (installer.ExitCode != 0) throw new BotError("VencordToolsFailed");
+                }
+                tools = DetectTools();
+                if (tools.MissingPackages().Any()) throw new BotError("VencordToolsFailed");
+            }
             if (!Directory.Exists(root))
             {
                 Directory.CreateDirectory(parent);
-                var clone = new ProcessStartInfo("git.exe") { WorkingDirectory = parent, UseShellExecute = false };
+                var clone = new ProcessStartInfo(tools.Git!) { WorkingDirectory = parent, UseShellExecute = false };
                 foreach (var arg in new[] { "clone", "--depth=1", "--", repository, "Vencord" })
                     clone.ArgumentList.Add(arg);
                 try
@@ -31,7 +53,7 @@ internal sealed partial class MainForm
                 }
                 catch (System.ComponentModel.Win32Exception) { throw new BotError("VencordCloneFailed"); }
             }
-            var origin = new ProcessStartInfo("git.exe")
+            var origin = new ProcessStartInfo(tools.Git!)
             {
                 WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
                 Arguments = "config --local --get remote.origin.url"
@@ -66,12 +88,27 @@ internal sealed partial class MainForm
 
         async Task<bool> RunPnpm(string script)
         {
-            // Only fixed commands; the user-selected path is never passed through the shell parser.
-            using var proc = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c pnpm " + script)
-            { WorkingDirectory = root, UseShellExecute = true });
+            var pnpm = tools.Pnpm!;
+            var start = pnpm.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                ? new ProcessStartInfo(pnpm, script)
+                : new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /v:off /s /c \"\"%TOOLBOX_PNPM%\" {script}\"");
+            start.WorkingDirectory = root;
+            start.UseShellExecute = false;
+            start.Environment["PATH"] = tools.SearchPath;
+            start.Environment["TOOLBOX_PNPM"] = pnpm;
+            using var proc = Process.Start(start);
             if (proc is null) return false;
             await proc.WaitForExitAsync(closing.Token);
             return proc.ExitCode == 0;
         }
+    }
+    private static VencordTools DetectTools()
+    {
+        // Installers update persistent PATH, not the environment of this already-running process.
+        var path = string.Join(Path.PathSeparator, Environment.GetEnvironmentVariable("PATH"),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps"));
+        return new(Environment.ExpandEnvironmentVariables(path));
     }
 }

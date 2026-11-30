@@ -54,6 +54,7 @@ dotnet publish src/ToolBox.Desktop -c Release -r win-x64 --self-contained true -
 只在**負責分享的電腦**安裝。需要 ToolBox `v0.4.5` 或以上版本及從原始碼建置的 Vencord；ToolBox 安裝程式不會安裝此外掛。這不是 Discord 官方 RPC 功能。
 
 1. **`v0.4.6` 或以上：** 先安裝 Git for Windows、Node 和 pnpm，在「本機設定」按「設定 Vencord 外掛」，或首次啟用自動分享並儲存。確認後，ToolBox 會下載或沿用 `%LOCALAPPDATA%\LiuLianToolBox\Vencord`、放入外掛、安裝依賴並建置。驗證成功後才會另外詢問是否執行 `pnpm inject`；選「否」會保留建置，稍後可在同一資料夾執行此指令。
+   在支援自動安裝工具的建置中，ToolBox 會先列出缺少的 Git、Node.js LTS 或 pnpm，經你同意後使用 Windows 套件管理員（`winget`）安裝。已有的工具不會被升級；安裝後會重新檢查 PATH 才繼續。若沒有 `winget`，請安裝「應用程式安裝程式」（App Installer）或手動安裝工具。此功能不包含在 `v0.4.6`。
 2. 完全退出並重開 Discord，在「設定 → Vencord → Plugins」啟用 **LiuLianAutoShare**，依提示重新啟動 Discord。然後在 ToolBox 的「本機設定」選取分享來源、啟用 Vencord 自動分享並儲存；在「遠端電腦設定」指定這部電腦負責分享。
 3. 兩個帳戶進入同一個伺服器語音頻道時，外掛才會嘗試以指定帳戶及來源開播。請先在私人測試頻道確認對方看到正確畫面。外掛無法辨認來源時，請使用原有的手動分享提示。要結束已開始的直播，請在 Discord 按「停止直播」；關閉 ToolBox 的自動分享可阻止日後自動開播。
 
